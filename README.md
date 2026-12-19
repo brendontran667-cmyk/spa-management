@@ -86,3 +86,10 @@ Firebase Authentication cần bật phương thức email/mật khẩu trong d�
 Chức năng hiện tải toàn bộ bản ghi của từng tiệm và tuần tự hóa các lần ghi bằng revision.
 Khi số lượng lịch lớn, cần phân trang, truy vấn theo ngày và tách các giao dịch theo tài nguyên.
 Sử dụng sao lưu Firestore và giới hạn ngân sách cho dự án trước khi tiếp nhận dữ liệu thật.
+
+## Nhắc sinh nhật
+
+Hồ sơ khách hàng có trường ngày sinh đầy đủ và có thể bỏ trống. Bảng tổng quan
+và biểu tượng thông báo hiển thị khách có sinh nhật hôm nay hoặc trong 7 ngày tới,
+theo múi giờ Việt Nam. Ngày 29/02 được nhắc vào 28/02 trong năm không nhuận.
+Thông báo chỉ hiển thị trong ứng dụng. Hệ thống chưa tự gửi email hoặc tin nhắn chúc mừng.

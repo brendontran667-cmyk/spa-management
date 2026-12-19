@@ -93,11 +93,21 @@ function shell(content){
  </div></aside>
  <div class="main-area">
  <header class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Mở menu">${icon('menu')}</button><span class="crumb-root">Không gian làm việc</span>${icon('chevron',15)}<strong>${title}</strong></div>
- <div class="top-actions"><button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button><button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${pendingCount()?'<i></i>':''}</button></div></header>
+ <div class="top-actions"><button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button><button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${(pendingCount()||birthdayReminders().length)?'<i></i>':''}</button></div></header>
  <main class="main-content">${content}</main>
  </div></div>`;
 }
 function pendingCount(){return state.bookings.filter(b=>b.status==='Chờ xác nhận'&&b.date>=state.today).length}
+function birthdayReminders(){return upcomingBirthdays(state.customers,state.today)}
+function birthdayLabel(days){return days===0?'Hôm nay':days===1?'Ngày mai':'Còn '+days+' ngày'}
+function birthdayItem(item){
+ const c=item.customer;
+ return `<button class="result-item birthday-item" data-edit="customers" data-id="${c.id}"><span class="person-cell">${avatar(c.name)}<span><strong>${esc(c.name)}</strong><small>${formatDate(item.date,{day:'2-digit',month:'2-digit'})}</small></span></span><span class="birthday-tag">${birthdayLabel(item.daysUntil)}</span></button>`;
+}
+function birthdayPanel(){
+ const rows=birthdayReminders();
+ return `<section class="panel birthday-panel"><div class="panel-header"><div><h2>Nhắc sinh nhật khách hàng</h2><p>Hôm nay và 7 ngày tới</p></div><span class="chart-icon">${icon('spark',19)}</span></div>${rows.length?rows.map(birthdayItem).join(''):'<p class="birthday-empty">Chưa có sinh nhật sắp đến. Thêm ngày sinh trong hồ sơ khách hàng để nhận nhắc nhở.</p>'}</section>`;
+}
 function metric(ico,label,value,caption,tone){return `<div class="metric"><div class="metric-icon ${tone}">${icon(ico,23)}</div><div class="metric-body"><span>${label}</span><strong>${value}</strong><small>${caption}</small></div></div>`}
 function dashboard(){
  const today=sortedBookings().filter(x=>x.date===state.today);
@@ -111,6 +121,7 @@ function dashboard(){
  ${metric('users','Tổng khách hàng',state.customers.length,'Khách trong hệ thống','lavender')}
  ${metric('staff','Nhân sự hoạt động',state.staff.filter(x=>x.status==='Đang làm việc').length,'Đang làm việc','peach')}
  </section>
+ ${birthdayPanel()}
  <div class="dashboard-grid"><section class="panel appointments"><div class="panel-header"><div><h2>Lịch hẹn hôm nay</h2><p>Danh sách lịch hẹn của tiệm</p></div><button class="text-btn" data-nav="bookings">Xem tất cả ${icon('arrow',16)}</button></div>
  ${today.length?bookingTable(today.slice(0,6),true):empty('Chưa có lịch hẹn hôm nay.','bookings')}</section>
  <section class="panel chart-panel"><div class="panel-header"><div><h2>Doanh thu</h2><p>7 ngày gần nhất</p></div><span class="chart-icon">${icon('chart',19)}</span></div>${revenueChart()}</section></div>`;
@@ -139,9 +150,9 @@ function listPage(){
  ${filtered.length?(kind==='bookings'?bookingTable(filtered):recordTable(kind,filtered)):empty('Chưa có dữ liệu phù hợp.',kind)}</section>`;
 }
 function recordTable(kind,rows){
- const headers={customers:['Số điện thoại','Ghi chú'],services:['Nhóm','Thời lượng','Giá'],staff:['Chuyên môn','Số điện thoại','Trạng thái']}[kind];
+ const headers={customers:['Số điện thoại','Ngày sinh','Ghi chú'],services:['Nhóm','Thời lượng','Giá'],staff:['Chuyên môn','Số điện thoại','Trạng thái']}[kind];
  return `<div class="table-wrap"><table><thead><tr><th>${kind==='customers'?'Khách hàng':kind==='staff'?'Nhân viên':'Dịch vụ'}</th>${headers.map(x=>`<th>${x}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(r=>{
- const cells=kind==='customers'?[esc(r.phone||'—'),esc(r.notes||'—')]:kind==='services'?[esc(r.category),r.duration+' phút',money(r.price)]:[esc(r.specialty),esc(r.phone||'—'),badge(r.status)];
+ const cells=kind==='customers'?[esc(r.phone||'—'),r.birthDate?formatDate(r.birthDate):'—',esc(r.notes||'—')]:kind==='services'?[esc(r.category),r.duration+' phút',money(r.price)]:[esc(r.specialty),esc(r.phone||'—'),badge(r.status)];
  return `<tr><td><div class="person-cell">${kind==='services'?'<span class="service-avatar">'+icon('spark',19)+'</span>':avatar(r.name)}<strong>${esc(r.name)}</strong></div></td>${cells.map(c=>`<td>${c}</td>`).join('')}<td><button class="icon-btn" data-edit="${kind}" data-id="${r.id}" aria-label="Chỉnh sửa">${icon('edit',17)}</button></td></tr>`;
  }).join('')}</tbody></table></div>`;
 }
@@ -168,7 +179,7 @@ function editForm(kind,key){
  const r=key?state[kind].find(x=>x.id===key):{};if(!r)return;
  modal={kind,key};
  let fields='';
- if(kind==='customers')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+textArea('Ghi chú', 'notes',r.notes);
+ if(kind==='customers')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+field('Ngày sinh (không bắt buộc)','birthDate',r.birthDate,'date',`min="0001-01-01" max="${state.today}"`)+textArea('Ghi chú', 'notes',r.notes);
  if(kind==='services')fields=field('Tên dịch vụ','name',r.name,'text','required maxlength="120"')+field('Nhóm dịch vụ','category',r.category,'text','required maxlength="120"')+field('Thời lượng (phút)','duration',r.duration||60,'number','required min="5" max="480"')+field('Giá (VNĐ)','price',r.price??0,'number','required min="0" max="1000000000"');
  if(kind==='staff')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+field('Chuyên môn','specialty',r.specialty,'text','required maxlength="120"')+selectField('Trạng thái','status',['Đang làm việc','Tạm nghỉ'].map(x=>[x,x]),r.status||'Đang làm việc');
  if(kind==='bookings'){
@@ -203,7 +214,8 @@ function searchDialog(){
 }
 function notifications(){
  const rows=sortedBookings().filter(x=>x.status==='Chờ xác nhận'&&x.date>=state.today);
- dialog('Thông báo',`<div class="dialog-body">${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
+ const birthdays=birthdayReminders();
+ dialog('Thông báo',`<div class="dialog-body"><h3>Sinh nhật khách hàng</h3>${birthdays.length?birthdays.map(birthdayItem).join(''):'<p>Không có sinh nhật trong 7 ngày tới.</p>'}<h3>Lịch chờ xác nhận</h3>${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
 }
 function renderLogin(message=''){
  $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Đăng nhập</h1><p>Truy cập không gian quản lý tiệm của bạn.</p><form id="login-form"><div class="fields">${field('Email','email','','email','required autocomplete="username"')}${field('Mật khẩu','password','','password','required autocomplete="current-password"')}</div><p class="form-error" role="alert">${esc(message)}</p><button class="primary full" type="submit">Đăng nhập</button></form>${cloudConfig?'<button class="secondary full demo-btn" data-action="register">Tạo tài khoản</button>':config?.demo?'<button class="secondary full demo-btn" data-action="demo">Mở không gian trải nghiệm</button>':''}</div></div>`;
@@ -256,6 +268,11 @@ document.addEventListener('input',e=>{
  }
 });
 document.addEventListener('change',e=>{if(e.target.id==='date-filter'){dateFilter=e.target.value;render()}});
+setInterval(()=>{
+ if(!state)return;
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ if(today!==state.today){state.today=today;render()}
+},60000);
 function syncPage(){const p=location.hash.slice(1);page=[...nav.map(x=>x[0]),'settings'].includes(p)?p:'overview';filter='';dateFilter='';closeModal();if(state)render()}
 window.addEventListener('popstate',syncPage);
 window.addEventListener('hashchange',syncPage);
@@ -277,3 +294,4 @@ async function init(){
  }catch(e){$('#app').innerHTML=`<div class="loading">${esc(e.message)}</div>`}
 }
 init();
+import { upcomingBirthdays } from './birthdays.js';

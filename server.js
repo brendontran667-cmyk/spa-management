@@ -52,7 +52,11 @@ function number(x,label,max) {
 }
 function validate(tenant,kind,b,recordId) {
   if(!b || typeof b!=='object' || Array.isArray(b)) fail(400,'Dữ liệu không hợp lệ.');
-  if(kind==='customers') return {name:str(b.name,'tên khách'),phone:str(b.phone,'số điện thoại',30,false),notes:str(b.notes,'ghi chú',1000,false)};
+  if(kind==='customers'){
+    const birthDate=Object.hasOwn(b,'birthDate')?b.birthDate:(recordId?list(tenant,'customers').find(x=>x.id===recordId)?.birthDate:'');
+    if(!validBirthDate(birthDate,localDate())) fail(400,'Ngày sinh không hợp lệ hoặc nằm trong tương lai.');
+    return {name:str(b.name,'tên khách'),phone:str(b.phone,'số điện thoại',30,false),birthDate:birthDate||'',notes:str(b.notes,'ghi chú',1000,false)};
+  }
   if(kind==='services') {
     const duration=number(b.duration,'thời lượng',480);
     if(duration<5) fail(400,'Thời lượng tối thiểu 5 phút.');
@@ -151,3 +155,4 @@ export const server=http.createServer(async(req,res)=>{
   }
 });
 if(process.env.NODE_ENV!=='test') server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Spa Management: http://localhost:'+ (process.env.PORT||3000)));
+import { validBirthDate } from './functions/birth-date.js';

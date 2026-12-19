@@ -24,7 +24,11 @@ function num(v,label,max){
 }
 function validate(kind,b,all,key){
   if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'Dữ liệu không hợp lệ.');
-  if(kind==='customers') return {name:str(b.name,'tên khách'),phone:str(b.phone,'số điện thoại',30,false),notes:str(b.notes,'ghi chú',1000,false)};
+  if(kind==='customers'){
+    const birthDate=Object.hasOwn(b,'birthDate')?b.birthDate:all.customers.find(x=>x.id===key)?.birthDate;
+    if(!validBirthDate(birthDate,today())) fail(400,'Ngày sinh không hợp lệ hoặc nằm trong tương lai.');
+    return {name:str(b.name,'tên khách'),phone:str(b.phone,'số điện thoại',30,false),birthDate:birthDate||'',notes:str(b.notes,'ghi chú',1000,false)};
+  }
   if(kind==='services'){
     const duration=num(b.duration,'thời lượng',480);
     if(duration<5) fail(400,'Thời lượng tối thiểu 5 phút.');
@@ -116,3 +120,4 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     return res.status(e.httpCode||500).json({error:e.httpCode?e.message:'Có lỗi xảy ra. Vui lòng thử lại.'});
   }
 });
+import { validBirthDate } from './birth-date.js';

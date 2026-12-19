@@ -27,7 +27,10 @@ test('tenant isolation, booking validation and CRUD',async()=>{
     const a=(await request('login','POST',{email:'a@example.invalid',password:passwordA})).cookie;
     const b=(await request('login','POST',{email:'b@example.invalid',password:passwordB})).cookie;
     assert.ok(a&&b);
-    const customer=(await request('customers','POST',{name:'Khách A',phone:'0901234567'},a)).data;
+    const customer=(await request('customers','POST',{name:'Khách A',phone:'0901234567',birthDate:'1995-06-12'},a)).data;
+    assert.equal(customer.birthDate,'1995-06-12');
+    assert.equal((await request('customers','POST',{name:'Ngày sai',birthDate:'2001-02-29'},a)).status,400);
+    assert.equal((await request('customers','POST',{name:'Ngày tương lai',birthDate:'9999-01-01'},a)).status,400);
     const service=(await request('services','POST',{name:'Massage',category:'Massage',duration:60,price:300000},a)).data;
     const staff=(await request('staff','POST',{name:'Mai',specialty:'Massage',status:'Đang làm việc'},a)).data;
     const booking={customerId:customer.id,serviceId:service.id,staffId:staff.id,date:localDate(),time:'10:00',status:'Đã xác nhận'};
@@ -38,6 +41,8 @@ test('tenant isolation, booking validation and CRUD',async()=>{
     assert.equal((await request('customers/'+customer.id,'DELETE',{},a)).status,409);
     assert.equal((await request('state','GET',null,b)).data.customers.length,0);
     assert.equal((await request('customers/'+customer.id,'PUT',{name:'Khách mới'},a)).status,200);
+    assert.equal((await request('state','GET',null,a)).data.customers[0].birthDate,'1995-06-12');
+    assert.equal((await request('customers/'+customer.id,'PUT',{name:'Khách mới',birthDate:''},a)).data.birthDate,'');
     assert.equal((await request('logout','POST',{},a)).status,200);
     assert.equal((await request('state','GET',null,a)).status,401);
   }finally{
