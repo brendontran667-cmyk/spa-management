@@ -4,7 +4,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './access.js';
-import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, clientIp, networkHash } from './workforce.js';
+import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, trustedClientIp, networkHash } from './workforce.js';
 import { validBirthDate } from './birth-date.js';
 import { prepareOrder, nextOrderStatus } from './orders.js';
 
@@ -190,7 +190,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(section==='staff')return res.json({staff:all.staff.map(x=>({...x,earnings:totals(all)[x.id]}))});
       if(section==='settings'){
         const members=await db.collection('spaflowMembers').where('tenant','==',tenant).get();
-        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkProxyReady:!!clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),networkObserved:clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
+        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkProxyReady:!!trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),networkObserved:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
       }
       if(section==='revenue')return res.json({bookings:all.bookings});
       return res.json({[section]:all[section]});
@@ -213,7 +213,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       const result=await db.runTransaction(async tx=>{
         const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
         if(!ts.exists||!ms.exists||ms.data().tenant!==tenant||(action!=='clock'&&ms.data().role!=='admin'))fail(403,'Không có quyền.');
-        const plan=workforcePlan(action,req.body||{},unpack(rs),{email:user.email,uid:user.uid,today:today(),time:vnTime(),ip:clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),network:ts.data().network});
+        const plan=workforcePlan(action,req.body||{},unpack(rs),{email:user.email,uid:user.uid,today:today(),time:vnTime(),ip:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS),network:ts.data().network});
         for(const [kind,row] of plan.writes){const {id,...data}=row;tx.set(records.doc(id),{kind,data});}
         if(plan.writes.length)tx.update(t,{revision:FieldValue.increment(1)});
         return plan.result;

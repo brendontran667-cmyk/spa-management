@@ -59,6 +59,16 @@ export function clientIp(headers,hops){
  const ip=chain[chain.length-1-hops];
  return isIP(ip)?ip:'';
 }
+export function trustedClientIp(headers,proxies,requireProxy=false){
+ const trusted=new Set(String(proxies||'').split(',').map(x=>x.trim().toLowerCase()).filter(x=>isIP(x)));
+ if(!trusted.size)return '';
+ const chain=String(headers||'').split(',').map(x=>x.trim().toLowerCase());
+ if(!chain.length||chain.some(x=>!isIP(x)))return '';
+ let i=chain.length-1,passed=false;
+ while(i>=0&&trusted.has(chain[i])){passed=true;i--}
+ if(i<0||(requireProxy&&!passed))return '';
+ return chain[i];
+}
 export function networkHash(ip){
  if(!isIP(ip))fail(400,'IP công khai không hợp lệ.');
  return createHash('sha256').update(ip.toLowerCase()).digest('hex');

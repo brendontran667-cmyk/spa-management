@@ -114,6 +114,6 @@ Thông báo chỉ hiển thị trong ứng dụng. Hệ thống chưa tự gửi
 
 ## Cấu hình mạng chấm công
 
-Trình duyệt không cung cấp tên Wi-Fi đáng tin cậy. SpaFlow đối chiếu IP công khai của mạng tiệm ở máy chủ. Chế độ Firebase chỉ bật khi xác minh được số proxy tin cậy qua cả Hosting và endpoint trực tiếp. Quy trình triển khai thử hai chuỗi chuyển tiếp giả và đối chiếu IP công khai của runner. Nếu không xác minh được, chấm công mạng bị khóa. Khi được xác minh, chủ tiệm kết nối Wi-Fi tiệm và lưu IP trong Cài đặt. IP thay đổi cần cập nhật lại. Mạng dùng chung, VPN hoặc chuyển tiếp qua máy trong tiệm có thể làm giảm độ tin cậy của phương pháp này. Môi trường yêu cầu kiểm soát cao cần thiết bị chấm công tại chỗ.
+Trình duyệt không cung cấp tên Wi-Fi đáng tin cậy. SpaFlow đối chiếu IP công khai của mạng tiệm ở máy chủ. Chế độ Firebase chỉ bật khi xác minh được địa chỉ proxy tin cậy qua Hosting và các endpoint trực tiếp. Quy trình triển khai thử hai chuỗi chuyển tiếp giả và đối chiếu IP công khai của runner. Nếu không xác minh được, chấm công mạng bị khóa. Khi được xác minh, chủ tiệm kết nối Wi-Fi tiệm và lưu IP trong Cài đặt. IP thay đổi cần cập nhật lại. Mạng dùng chung, VPN hoặc chuyển tiếp qua máy trong tiệm có thể làm giảm độ tin cậy của phương pháp này. Môi trường yêu cầu kiểm soát cao cần thiết bị chấm công tại chỗ.
 
 Kiểm tra Firestore chỉ đọc bằng `node functions/audit-firestore.js` với Application Default Credentials có quyền đọc dự án. Kết quả chỉ gồm số lượng tổng hợp.

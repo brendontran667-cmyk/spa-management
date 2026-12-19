@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { staffFields, earningFor, bookingEarning, makePayroll, totals, attendanceAction, networkHash, clientIp, workforcePlan, audit } from '../functions/workforce.js';
+import { staffFields, earningFor, bookingEarning, makePayroll, totals, attendanceAction, networkHash, clientIp, trustedClientIp, workforcePlan, audit } from '../functions/workforce.js';
 const empty=()=>({customers:[],services:[],staff:[],bookings:[],earnings:[],attendance:[],payroll:[]});
 test('completion snapshots the split once and locks financial fields',()=>{
  const a=empty();a.staff.push({id:'s',employmentType:'casual'});
@@ -33,6 +33,10 @@ test('attendance requires configured network and linked full-time employee',()=>
  assert.throws(()=>attendanceAction({...ctx,records:[row]}));
  assert.equal(clientIp('192.0.2.1, 198.51.100.1',1),'192.0.2.1');
  assert.equal(clientIp('192.0.2.1',0),'');
+ assert.equal(trustedClientIp('198.51.100.1, 192.0.2.1, 203.0.113.1','203.0.113.1',true),'192.0.2.1');
+ assert.equal(trustedClientIp('198.51.100.1, 192.0.2.1','203.0.113.1'),'192.0.2.1');
+ assert.equal(trustedClientIp('198.51.100.1, 192.0.2.1','203.0.113.1',true),'');
+ assert.equal(trustedClientIp('192.0.2.1',''),'');
  assert.throws(()=>staffFields({employmentType:'fulltime',shiftStart:'17:00',shiftEnd:'08:00'}));
  assert.deepEqual(audit(empty()),{orphanBookings:0,completedWithoutEarnings:0,unclassifiedStaff:0});
 });
