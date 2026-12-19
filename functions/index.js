@@ -1,3 +1,4 @@
+import { orderData } from './order-queries.js';
 import { financialEvent } from './financial-audit.js';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { linkFamilySpa, familyPage, syncFamilyOrder, routedSpa } from './familybox.js';
@@ -143,9 +144,9 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       await publicRate(req,tenant);
       const t=tenantRef(tenant), records=t.collection('records');
       await db.runTransaction(async tx=>{
-        const [ts,rs]=await Promise.all([tx.get(t),tx.get(records)]);
+        const [ts,all]=await Promise.all([tx.get(t),orderData(tx,records,req.body?.date,unpack)]);
         if(!ts.exists||!ts.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
-        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today(),{publicOrder:true});
+        const {newCustomer,booking}=prepareOrder(req.body,all,today(),{publicOrder:true});
         if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
         tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
         tx.update(t,{revision:FieldValue.increment(1)});
@@ -389,9 +390,9 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     }
     if(path==='/api/activity/orders'&&req.method==='POST'){
       const result=await db.runTransaction(async tx=>{
-        const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
+        const [ts,ms,all]=await Promise.all([tx.get(t),tx.get(member),orderData(tx,records,req.body?.date,unpack)]);
         if(!ts.exists||!ms.exists||ms.data().tenant!==tenant)fail(403,'Không có quyền.');
-        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today());
+        const {newCustomer,booking}=prepareOrder(req.body,all,today());
         if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
         tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
         tx.update(t,{revision:FieldValue.increment(1)});
