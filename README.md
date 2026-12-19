@@ -103,3 +103,17 @@ Thông báo chỉ hiển thị trong ứng dụng. Hệ thống chưa tự gửi
 - Trong Cài đặt, bật đặt lịch online và sao chép liên kết gửi cho khách. Đơn website ở trạng thái chờ xác nhận. Tiệm cần có dịch vụ và nhân viên đang làm việc.
 - Để cấp quyền nhân viên trên Firebase, nhân viên đăng ký và xác minh email trước. Chủ tiệm nhập email đó trong Cài đặt. Nhân viên chỉ sử dụng Hoạt động của tiệm.
 - Khi chạy SQLite cục bộ, có thể tạo nhân viên bằng `node scripts/create-staff.js` với các biến `OWNER_EMAIL`, `STAFF_EMAIL`, `STAFF_NAME` và `STAFF_PASSWORD` (tối thiểu 12 ký tự).
+
+## Nhân sự, chấm công và chứng từ
+
+- Trong Nhân sự, chủ tiệm phân loại KTV toàn thời gian hoặc thời vụ. Với toàn thời gian, nhập lương cố định tháng và giờ vào/ra cùng ngày. Liên kết email tài khoản đã được chủ tiệm cấp quyền trong Cài đặt để KTV tự chấm công.
+- Đơn hoàn thành ghi một khoản hoa hồng bằng 50% giá đã lưu. KTV thời vụ được ghi khoản cần chi theo từng đơn. Chủ tiệm xác nhận đã trả trong Bảng lương sau khi thực tế chi tiền. Hệ thống không chuyển tiền.
+- KTV toàn thời gian được chốt lương tháng đã kết thúc, gồm lương cố định hiện cấu hình và hoa hồng theo ngày hoàn thành. Không tự tính lương theo ngày công. Phiếu lương và hóa đơn dịch vụ nội bộ có thể in hoặc lưu PDF từ hộp thoại in. Hóa đơn này chưa tích hợp hệ thống hóa đơn điện tử thuế.
+- Đơn cũ đã hoàn thành chưa có sổ thu nhập cần đối soát trong Bảng lương sau khi phân loại KTV. Đối soát dùng loại KTV hiện tại và giá trên đơn. Kiểm tra các khoản đã chi ngoài hệ thống trước khi xác nhận thanh toán. Dữ liệu thiếu liên kết cần chủ tiệm kiểm tra thủ công.
+- Giao diện tự làm mới mỗi 30 giây khi đang mở và không có biểu mẫu đang nhập. Dữ liệu Firebase được ghi qua giao dịch có kiểm tra trùng.
+
+## Cấu hình mạng chấm công
+
+Trình duyệt không cung cấp tên Wi-Fi đáng tin cậy. SpaFlow đối chiếu IP công khai của mạng tiệm ở máy chủ. Chế độ Firebase chỉ bật khi xác minh được số proxy tin cậy qua cả Hosting và endpoint trực tiếp. Quy trình triển khai thử hai chuỗi chuyển tiếp giả và đối chiếu IP công khai của runner. Nếu không xác minh được, chấm công mạng bị khóa. Khi được xác minh, chủ tiệm kết nối Wi-Fi tiệm và lưu IP trong Cài đặt. IP thay đổi cần cập nhật lại. Mạng dùng chung, VPN hoặc chuyển tiếp qua máy trong tiệm có thể làm giảm độ tin cậy của phương pháp này. Môi trường yêu cầu kiểm soát cao cần thiết bị chấm công tại chỗ.
+
+Kiểm tra Firestore chỉ đọc bằng `node functions/audit-firestore.js` với Application Default Credentials có quyền đọc dự án. Kết quả chỉ gồm số lượng tổng hợp.

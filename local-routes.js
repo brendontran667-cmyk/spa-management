@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
 import { prepareOrder, nextOrderStatus } from './functions/orders.js';
+import { businessKinds, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash } from './functions/workforce.js';
 import { validBirthDate } from './functions/birth-date.js';
 
 export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-  const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings'].map(k=>[k,list(tenant,k)]));
+  const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings',...businessKinds].map(k=>[k,list(tenant,k)]));
   const enabled=tenant=>!!db.prepare('SELECT online_enabled FROM tenant_options WHERE tenant_id=?').get(tenant)?.online_enabled;
   const insert=(tenant,kind,record)=>{
     const {id,...data}=record;
@@ -27,6 +28,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   }
   if(!user)return false;
   const tenant=user.tenant_id;
+  const network=()=>{const n=db.prepare('SELECT ip_hash FROM tenant_network WHERE tenant_id=?').get(tenant);return n?{ipHash:n.ip_hash}:null};
   const security=()=>db.prepare('SELECT * FROM tenant_security WHERE tenant_id=?').get(tenant);
   const requireOwner=()=>{if(user.role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.')};
   const unlock=section=>{
@@ -37,7 +39,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     if(!validUnlock(u,user.id,tenant,section,security()?.version))fail(423,'Phiên mở khóa đã hết hạn.');
   };
   if(path==='/api/state'&&req.method==='GET'){
-    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate())});return true;
+    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),workforce:selfProjection(allFor(tenant),user.email,localDate())});return true;
   }
   if(path==='/api/pin/set'&&req.method==='POST'){
     requireOwner();const b=await body(req);
@@ -71,11 +73,38 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   }
   if(path==='/api/owner/state'&&req.method==='GET'){
     const section=url.searchParams.get('section');unlock(section);
+    const all=allFor(tenant);
+    if(section==='attendance'){json(res,200,{attendance:all.attendance,staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});return true;}
+    if(section==='payroll'){json(res,200,{earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});return true;}
+    if(section==='staff'){const sum=totals(all);json(res,200,{staff:all.staff.map(s=>({...s,earnings:sum[s.id]}))});return true;}
     if(section==='settings'){
       const members=db.prepare('SELECT id AS uid,role,email FROM users WHERE tenant_id=?').all(tenant);
-      json(res,200,{onlineEnabled:enabled(tenant),members});return true;
+      json(res,200,{onlineEnabled:enabled(tenant),networkConfigured:!!network(),networkProxyReady:true,networkObserved:(req.socket.remoteAddress||'').replace(/^::ffff:/,''),members});return true;
     }
     json(res,200,{[section==='revenue'?'bookings':section]:list(tenant,section==='revenue'?'bookings':section)});return true;
+  }
+  if(path==='/api/owner/network'&&req.method==='POST'){
+    unlock('settings');const b=await body(req);
+    db.prepare('INSERT INTO tenant_network VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET ip_hash=excluded.ip_hash').run(tenant,networkHash(str(b.ip,'IP công khai',45)));
+    json(res,200,{ok:true});return true;
+  }
+  const work=path.match(/^\/api\/(owner\/workforce|workforce)\/(clock|payroll|payment|reconcile)$/);
+  if(work&&req.method==='POST'){
+    const [,area,action]=work;
+    if(action==='clock'){if(area!=='workforce')fail(404,'Không tìm thấy chức năng.');}
+    else {if(area!=='owner/workforce')fail(403,'Không có quyền.');unlock('payroll');}
+    const b=await body(req);
+    const result=transact(()=>{
+      const ip=(req.socket.remoteAddress||'').replace(/^::ffff:/,'');
+      const plan=workforcePlan(action,b,allFor(tenant),{email:user.email,uid:user.id,today:localDate(),time:vnTime(),ip,network:network()});
+      for(const [kind,row] of plan.writes){
+        const {id,...data}=row;
+        const existing=list(tenant,kind).some(x=>x.id===id);
+        if(existing)update(tenant,kind,id,data);else insert(tenant,kind,row);
+      }
+      return plan.result;
+    });
+    json(res,200,result);return true;
   }
   if(path==='/api/owner/online'&&req.method==='POST'){
     unlock('settings');const b=await body(req);
@@ -91,7 +120,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   const status=path.match(/^\/api\/activity\/orders\/([a-f0-9-]+)\/status$/);
   if(status&&req.method==='POST'){
     const b=await body(req);
-    transact(()=>{const row=list(tenant,'bookings').find(x=>x.id===status[1]);if(!row)fail(404,'Không tìm thấy đơn.');if(row.date<localDate()||!nextOrderStatus(row.status,b.status))fail(400,'Không thể chuyển trạng thái này.');const {id,...data}=row;update(tenant,'bookings',id,{...data,status:b.status})});
+    transact(()=>{const row=list(tenant,'bookings').find(x=>x.id===status[1]);if(!row)fail(404,'Không tìm thấy đơn.');if(row.date<localDate()||!nextOrderStatus(row.status,b.status))fail(400,'Không thể chuyển trạng thái này.');const {id,...data}=row,next={id,...data,status:b.status},earning=bookingEarning(row,next,allFor(tenant),localDate());if(earning)insert(tenant,'earnings',earning);const {id:unused,...saved}=next;update(tenant,'bookings',id,saved)});
     json(res,200,{ok:true});return true;
   }
   const contact=path.match(/^\/api\/activity\/customers\/([a-f0-9-]+)\/contact$/);
@@ -111,10 +140,18 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
       if(key&&!existing)fail(404,'Không tìm thấy dữ liệu.');
       if(req.method==='DELETE'){
         const ref={customers:'customerId',services:'serviceId',staff:'staffId'}[kind];
+        if(kind==='bookings'&&existing?.status==='Hoàn thành'||kind==='staff'&&(all.earnings.some(x=>x.staffId===key)||all.payroll.some(x=>x.staffId===key)||all.attendance.some(x=>x.staffId===key)))fail(409,'Dữ liệu đã có thu nhập hoặc chấm công.');
         if(ref&&all.bookings.some(x=>x[ref]===key))fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
         db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,kind,key);return {ok:true};
       }
       const data=validate(tenant,kind,b,key),id=key||randomUUID();
+      if(kind==='staff')guardStaff(existing,data,all);
+      if(kind==='staff'&&data.accountEmail&&all.staff.some(x=>x.id!==key&&x.accountEmail===data.accountEmail))fail(409,'Email đã liên kết với KTV khác.');
+      if(kind==='bookings'){
+        const next={id,...data},earning=bookingEarning(existing,next,all,localDate());
+        if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
+        if(earning)insert(tenant,'earnings',earning);
+      }
       if(key)update(tenant,kind,key,data);else insert(tenant,kind,{id,...data});
       return {id,...data};
     });

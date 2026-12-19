@@ -1,6 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 export const hashToken=value=>createHash('sha256').update(value).digest('hex');
-export const sections=['customers','services','staff','bookings','revenue','settings'];
+export const sections=['customers','services','staff','bookings','revenue','settings','attendance','payroll'];
 export function pinHash(pin){
   if(typeof pin!=='string'||!/^\d{6}$/.test(pin)) throw Object.assign(new Error('PIN phải gồm đúng 6 chữ số.'),{httpCode:400});
   const salt=randomBytes(16).toString('hex');

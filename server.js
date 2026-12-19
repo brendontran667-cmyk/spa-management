@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { staffFields } from './functions/workforce.js';
 import { spaRoutes } from './local-routes.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
@@ -66,7 +67,7 @@ function validate(tenant,kind,b,recordId) {
   if(kind==='staff') {
     const status=str(b.status,'trạng thái');
     if(!['Đang làm việc','Tạm nghỉ'].includes(status)) fail(400,'Trạng thái không hợp lệ.');
-    return {name:str(b.name,'tên nhân viên'),phone:str(b.phone,'số điện thoại',30,false),specialty:str(b.specialty,'chuyên môn'),status};
+    return {name:str(b.name,'tên nhân viên'),phone:str(b.phone,'số điện thoại',30,false),specialty:str(b.specialty,'chuyên môn'),status,...staffFields(b)};
   }
   const customerId=str(b.customerId,'khách hàng'),serviceId=str(b.serviceId,'dịch vụ'),staffId=str(b.staffId,'nhân viên');
   const service=list(tenant,'services').find(x=>x.id===serviceId);

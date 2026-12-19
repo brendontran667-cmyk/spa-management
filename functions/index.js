@@ -4,11 +4,13 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './access.js';
+import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, clientIp, networkHash } from './workforce.js';
+import { validBirthDate } from './birth-date.js';
 import { prepareOrder, nextOrderStatus } from './orders.js';
 
 initializeApp();
 const db=getFirestore();
-const kinds=['customers','services','staff','bookings'];
+const kinds=['customers','services','staff','bookings',...businessKinds];
 const statuses=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã hủy'];
 const memberRef=uid=>db.collection('spaflowMembers').doc(createHash('sha256').update(uid).digest('hex'));
 const tenantRef=id=>db.collection('spaflowTenants').doc(id);
@@ -39,7 +41,7 @@ function validate(kind,b,all,key){
   if(kind==='staff'){
     const status=str(b.status,'trạng thái');
     if(!['Đang làm việc','Tạm nghỉ'].includes(status)) fail(400,'Trạng thái không hợp lệ.');
-    return {name:str(b.name,'tên nhân viên'),phone:str(b.phone,'số điện thoại',30,false),specialty:str(b.specialty,'chuyên môn'),status};
+    return {name:str(b.name,'tên nhân viên'),phone:str(b.phone,'số điện thoại',30,false),specialty:str(b.specialty,'chuyên môn'),status,...staffFields(b)};
   }
   const customerId=str(b.customerId,'khách hàng'),serviceId=str(b.serviceId,'dịch vụ'),staffId=str(b.staffId,'nhân viên');
   const service=all.services.find(x=>x.id===serviceId),staff=all.staff.find(x=>x.id===staffId);
@@ -86,6 +88,12 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
   res.set('Cache-Control','no-store');
   try{
     const path=(req.path||'').replace(/\/$/,'');
+    // Enabled only during deployment-time ingress verification.
+    if(path==='/api/network-probe'&&req.method==='GET'){
+      const secret=process.env.SPAFLOW_NETWORK_PROBE;
+      if(!secret||hashToken(req.get('x-spaflow-probe')||'')!==hashToken(secret))fail(404,'Không tìm thấy chức năng.');
+      return res.json({forwardedFor:req.get('x-forwarded-for')||''});
+    }
     if(path==='/api/config'&&req.method==='GET')return res.json({demo:false,today:today(),firebase:true});
     const publicShop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
     if(publicShop&&req.method==='GET'){
@@ -134,7 +142,8 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     if(path==='/api/state'&&req.method==='GET'){
       const [ts,rs,ss]=await Promise.all([t.get(),records.get(),security.get()]);
       if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
-      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(unpack(rs),today())});
+      const all=unpack(rs);
+      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),workforce:selfProjection(all,user.email,today())});
     }
     if(path==='/api/pin/set'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');
@@ -176,12 +185,40 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       await requireUnlock(req,user,tenant,section);
       const [ts,rs]=await Promise.all([t.get(),records.get()]);
       const all=unpack(rs);
+      if(section==='attendance')return res.json({attendance:all.attendance,staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});
+      if(section==='payroll')return res.json({earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});
+      if(section==='staff')return res.json({staff:all.staff.map(x=>({...x,earnings:totals(all)[x.id]}))});
       if(section==='settings'){
         const members=await db.collection('spaflowMembers').where('tenant','==',tenant).get();
-        return res.json({onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
+        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkProxyReady:!!clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),networkObserved:clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
       }
       if(section==='revenue')return res.json({bookings:all.bookings});
       return res.json({[section]:all[section]});
+    }
+    if(path==='/api/owner/network'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
+      await requireUnlock(req,user,tenant,'settings');
+      await t.update({network:{ipHash:networkHash(str(req.body?.ip,'IP công khai',45))}});
+      return res.json({ok:true});
+    }
+    const workforceRoute=path.match(/^\/api\/(owner\/workforce|workforce)\/(clock|payroll|payment|reconcile)$/);
+    if(workforceRoute&&req.method==='POST'){
+      const [,area,action]=workforceRoute;
+      if(action==='clock'){
+        if(area!=='workforce')fail(404,'Không tìm thấy chức năng.');
+      }else{
+        if(area!=='owner/workforce'||role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.');
+        await requireUnlock(req,user,tenant,'payroll');
+      }
+      const result=await db.runTransaction(async tx=>{
+        const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
+        if(!ts.exists||!ms.exists||ms.data().tenant!==tenant||(action!=='clock'&&ms.data().role!=='admin'))fail(403,'Không có quyền.');
+        const plan=workforcePlan(action,req.body||{},unpack(rs),{email:user.email,uid:user.uid,today:today(),time:vnTime(),ip:clientIp(req.get('x-forwarded-for'),Number(process.env.SPAFLOW_TRUSTED_PROXY_HOPS)),network:ts.data().network});
+        for(const [kind,row] of plan.writes){const {id,...data}=row;tx.set(records.doc(id),{kind,data});}
+        if(plan.writes.length)tx.update(t,{revision:FieldValue.increment(1)});
+        return plan.result;
+      });
+      return res.json(result);
     }
     if(path==='/api/owner/online'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
@@ -237,7 +274,11 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         if(!ms.exists||ms.data().tenant!==tenant||!rs.exists||rs.data().kind!=='bookings')fail(404,'Không tìm thấy đơn.');
         const d=rs.data().data;
         if(d.date<today()||!nextOrderStatus(d.status,req.body?.status))fail(400,'Không thể chuyển trạng thái này.');
-        tx.update(ref,{'data.status':req.body.status});
+        const all=unpack(await tx.get(records));
+        const next={id:ref.id,...d,status:req.body.status};
+        const earning=bookingEarning({id:ref.id,...d},next,all,today());
+        if(earning){const {id,...data}=earning;tx.create(records.doc(id),{kind:'earnings',data});}
+        tx.update(ref,{'data.status':req.body.status,...(next.completedDate?{'data.completedDate':next.completedDate}:{})});
         tx.update(t,{revision:FieldValue.increment(1)});
       });
       return res.json({ok:true});
@@ -273,10 +314,19 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(key&&!existing)fail(404,'Không tìm thấy dữ liệu.');
       if(req.method==='DELETE'){
         const ref={customers:'customerId',services:'serviceId',staff:'staffId'}[kind];
+        if(kind==='bookings'&&existing?.status==='Hoàn thành'||kind==='staff'&&(all.earnings.some(x=>x.staffId===key)||all.payroll.some(x=>x.staffId===key)||all.attendance.some(x=>x.staffId===key)))fail(409,'Dữ liệu đã có thu nhập hoặc chấm công.');
         if(ref&&all.bookings.some(x=>x[ref]===key))fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
         tx.delete(record);
       }else{
         const data=validate(kind,req.body,all,key);
+        if(kind==='staff')guardStaff(existing,data,all);
+        if(kind==='staff'&&data.accountEmail&&all.staff.some(x=>x.id!==key&&x.accountEmail===data.accountEmail))fail(409,'Email đã liên kết với KTV khác.');
+        if(kind==='bookings'){
+          const next={id:record.id,...data};
+          const earning=bookingEarning(existing,next,all,today());
+          if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
+          if(earning){const {id,...entry}=earning;tx.create(records.doc(id),{kind:'earnings',data:entry});}
+        }
         tx.set(record,{kind,data});
         tx.update(t,{revision:FieldValue.increment(1)});
         return {id:record.id,...data};

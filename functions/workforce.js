@@ -1,0 +1,141 @@
+import { isIP } from 'node:net';
+import { createHash } from 'node:crypto';
+
+const fail=(httpCode,message)=>{throw Object.assign(new Error(message),{httpCode})};
+export const businessKinds=['earnings','attendance','payroll'];
+export const monthOf=date=>date.slice(0,7);
+export const vnTime=(now=new Date())=>new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);
+export function staffFields(b){
+ const type=b.employmentType||'';
+ if(!['','fulltime','casual'].includes(type))fail(400,'Loại KTV không hợp lệ.');
+ const salary=Number(b.baseSalary||0);
+ if(!Number.isSafeInteger(salary)||salary<0||salary>1000000000)fail(400,'Lương cố định không hợp lệ.');
+ const start=b.shiftStart||'',end=b.shiftEnd||'';
+ const time=/^([01]\d|2[0-3]):[0-5]\d$/;
+ if(type==='fulltime'&&(!time.test(start)||!time.test(end)||start>=end))fail(400,'Cần giờ bắt đầu và kết thúc cùng ngày cho KTV toàn thời gian.');
+ const email=String(b.accountEmail||'').trim().toLowerCase();
+ if(email&&(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))fail(400,'Email liên kết không hợp lệ.');
+ return {employmentType:type,baseSalary:type==='fulltime'?salary:0,shiftStart:type==='fulltime'?start:'',shiftEnd:type==='fulltime'?end:'',accountEmail:email};
+}
+export function earningFor(booking,all,date){
+ const id='earning_'+booking.id;
+ if(all.earnings.some(x=>x.id===id))return null;
+ const staff=all.staff.find(x=>x.id===booking.staffId);
+ if(!staff||!['fulltime','casual'].includes(staff.employmentType))fail(409,'Chủ tiệm cần phân loại KTV trước khi hoàn thành đơn.');
+ if(!Number.isSafeInteger(booking.price)||booking.price<0)fail(400,'Giá đơn không hợp lệ.');
+ const month=monthOf(date);
+ if(all.payroll.some(x=>x.staffId===staff.id&&x.month===month))fail(409,'Bảng lương tháng đã chốt.');
+ return {id,bookingId:booking.id,staffId:staff.id,date,month,price:booking.price,commission:Math.floor(booking.price/2),employmentType:staff.employmentType,paidAt:'',paidBy:''};
+}
+export function guardBooking(old,next,all){
+ if(!old)return;
+ if(all.earnings.some(x=>x.bookingId===old.id)||old.status==='Hoàn thành'){
+  for(const k of ['customerId','serviceId','staffId','date','time','price','status'])if(old[k]!==next[k])fail(409,'Đơn đã hoàn thành được khóa để bảo toàn thu nhập.');
+ }
+}
+export function reconcileEarning(booking,all){
+ if(booking.status!=='Hoàn thành')fail(400,'Đơn chưa hoàn thành.');
+ return earningFor(booking,all,booking.completedDate||booking.date);
+}
+export function makePayroll(staff,month,all,today){
+ if(staff.employmentType!=='fulltime'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>=monthOf(today))fail(400,'Chỉ chốt lương toàn thời gian của tháng đã kết thúc.');
+ if(all.payroll.some(x=>x.staffId===staff.id&&x.month===month))fail(409,'Tháng này đã chốt lương.');
+ const entries=all.earnings.filter(x=>x.staffId===staff.id&&x.month===month&&x.employmentType==='fulltime');
+ const commission=entries.reduce((n,x)=>n+x.commission,0);
+ return {id:'payroll_'+staff.id+'_'+month,staffId:staff.id,month,baseSalary:staff.baseSalary||0,commission,total:(staff.baseSalary||0)+commission,earningIds:entries.map(x=>x.id),paidAt:'',paidBy:''};
+}
+export function totals(all){
+ return Object.fromEntries(all.staff.map(s=>{
+  const es=all.earnings.filter(x=>x.staffId===s.id),ps=all.payroll.filter(x=>x.staffId===s.id);
+  const commission=es.reduce((n,x)=>n+x.commission,0);
+  const base=ps.reduce((n,x)=>n+x.baseSalary,0);
+  return [s.id,{commission,base,total:commission+base,unpaid:es.filter(x=>x.employmentType==='casual'&&!x.paidAt).reduce((n,x)=>n+x.commission,0)}];
+ }));
+}
+export function clientIp(headers,hops){
+ if(!Number.isSafeInteger(hops)||hops<1||hops>10)return '';
+ const chain=String(headers||'').split(',').map(x=>x.trim());
+ if(chain.length<=hops)return '';
+ const ip=chain[chain.length-1-hops];
+ return isIP(ip)?ip:'';
+}
+export function networkHash(ip){
+ if(!isIP(ip))fail(400,'IP công khai không hợp lệ.');
+ return createHash('sha256').update(ip.toLowerCase()).digest('hex');
+}
+export function attendanceAction({staff,records,date,time,ip,network,action}){
+ if(staff?.employmentType!=='fulltime')fail(403,'Chỉ KTV toàn thời gian chấm công qua mạng tiệm.');
+ if(!network?.ipHash||!ip||networkHash(ip)!==network.ipHash)fail(403,'Vui lòng kết nối mạng Wi-Fi đã đăng ký tại tiệm.');
+ const id='attendance_'+staff.id+'_'+date;
+ const old=records.find(x=>x.id===id);
+ if(action==='in'){
+  if(old)fail(409,'Đã chấm công vào ngày này.');
+  return {id,staffId:staff.id,date,clockIn:time,clockOut:'',late:time>staff.shiftStart,early:false};
+ }
+ if(action==='out'){
+  if(!old||old.clockOut||time<old.clockIn)fail(409,'Chưa chấm vào hoặc đã chấm ra.');
+  return {...old,clockOut:time,early:time<staff.shiftEnd};
+ }
+ fail(400,'Thao tác chấm công không hợp lệ.');
+}
+export function linkedStaff(all,email){
+ return all.staff.find(s=>s.accountEmail&&s.accountEmail===String(email||'').toLowerCase()&&s.status==='Đang làm việc');
+}
+export function workforcePlan(path,body,all,ctx){
+ const {email,today,time,ip,network,uid}=ctx;
+ const staff=linkedStaff(all,email);
+ if(path==='clock'){
+  const row=attendanceAction({staff,records:all.attendance,date:today,time,ip,network,action:body.action});
+  return {writes:[['attendance',row]],result:{ok:true}};
+ }
+ if(path==='payroll'){
+  const s=all.staff.find(x=>x.id===body.staffId);
+  if(!s)fail(404,'Không tìm thấy KTV.');
+  const month=String(body.month||'');
+  if(all.bookings.some(b=>b.staffId===s.id&&b.status==='Hoàn thành'&&monthOf(b.completedDate||b.date)===month&&!all.earnings.some(e=>e.bookingId===b.id)))fail(409,'Hãy đồng bộ đơn hoàn thành trước khi chốt lương.');
+  const row=makePayroll(s,month,all,today);
+  return {writes:[['payroll',row]],result:{ok:true}};
+ }
+ if(path==='payment'){
+  const kind=body.kind;
+  if(!['earnings','payroll'].includes(kind))fail(400,'Loại thanh toán không hợp lệ.');
+  const row=all[kind].find(x=>x.id===body.id);
+  if(!row||row.paidAt||(kind==='earnings'&&row.employmentType!=='casual'))fail(409,'Khoản này không thể xác nhận chi.');
+  return {writes:[[kind,{...row,paidAt:today,paidBy:uid}]],result:{ok:true}};
+ }
+ if(path==='reconcile'){
+  const writes=[];let skipped=0;
+  for(const b of all.bookings.filter(x=>x.status==='Hoàn thành'&&!all.earnings.some(e=>e.bookingId===x.id))){
+   if(writes.length>=150){skipped++;continue}
+   try{const row=reconcileEarning(b,all);if(row)writes.push(['earnings',row]);}catch{skipped++}
+  }
+  return {writes,result:{created:writes.length,skipped}};
+ }
+ fail(404,'Không tìm thấy chức năng.');
+}
+export function selfProjection(all,email,today){
+ const s=linkedStaff(all,email);
+ if(!s)return {staff:null,attendance:[]};
+ return {staff:{id:s.id,name:s.name,employmentType:s.employmentType||''},attendance:all.attendance.filter(a=>a.staffId===s.id&&a.date===today).map(({clockIn,clockOut,late,early})=>({clockIn,clockOut,late,early}))};
+}
+export function audit(all){
+ const missing=all.bookings.filter(b=>!all.customers.some(c=>c.id===b.customerId)||!all.services.some(s=>s.id===b.serviceId)||!all.staff.some(s=>s.id===b.staffId));
+ const completed=all.bookings.filter(b=>b.status==='Hoàn thành');
+ return {orphanBookings:missing.length,completedWithoutEarnings:completed.filter(b=>!all.earnings.some(e=>e.bookingId===b.id)).length,unclassifiedStaff:all.staff.filter(s=>!['fulltime','casual'].includes(s.employmentType)).length};
+}
+export function bookingEarning(old,next,all,today){
+ if(!old&&next.status==='Hoàn thành')fail(400,'Hãy xác nhận đơn trước khi hoàn thành.');
+ if(old&&old.status!==next.status&&!({'Chờ xác nhận':['Đã xác nhận','Đã hủy'],'Đã xác nhận':['Hoàn thành','Đã hủy']}[old.status]||[]).includes(next.status))fail(400,'Không thể chuyển trạng thái này.');
+ guardBooking(old,next,all);
+ if(next.status==='Hoàn thành'&&old?.status!=='Hoàn thành'){
+  if(next.date>today)fail(400,'Không thể hoàn thành đơn của ngày tương lai.');
+  next.completedDate=today;
+  return earningFor(next,all,today);
+ }
+ return null;
+}
+
+export function guardStaff(old,next,all){
+ if(!old)return;
+ if(old.employmentType&&old.employmentType!==next.employmentType&&[...all.earnings,...all.payroll,...all.attendance].some(x=>x.staffId===old.id))fail(409,'KTV đã có thu nhập hoặc chấm công. Không thể đổi loại KTV trong hồ sơ này.');
+}
