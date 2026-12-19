@@ -171,9 +171,9 @@ function listPage(){
  ${filtered.length?(kind==='bookings'?bookingTable(filtered):recordTable(kind,filtered)):empty('Chưa có dữ liệu phù hợp.',kind)}</section>`;
 }
 function recordTable(kind,rows){
- const headers={customers:['Số điện thoại','Ngày sinh','Ghi chú'],services:['Nhóm','Thời lượng','Giá'],staff:['Chuyên môn','Số điện thoại','Trạng thái']}[kind];
+ const headers={customers:['Số điện thoại','Ngày tháng năm sinh','Ghi chú'],services:['Nhóm','Thời lượng','Giá'],staff:['Chuyên môn','Số điện thoại','Trạng thái']}[kind];
  return `<div class="table-wrap"><table><thead><tr><th>${kind==='customers'?'Khách hàng':kind==='staff'?'Nhân viên':'Dịch vụ'}</th>${headers.map(x=>`<th>${x}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(r=>{
- const cells=kind==='customers'?[esc(r.phone||'—'),r.birthDate?formatDate(r.birthDate):'—',esc(r.notes||'—')]:kind==='services'?[esc(r.category),r.duration+' phút',money(r.price)]:[esc(r.specialty),esc(r.phone||'—'),badge(r.status)];
+ const cells=kind==='customers'?[esc(r.phone||'—'),r.birthDate?formatDate(r.birthDate):'Chưa cập nhật',esc(r.notes||'—')]:kind==='services'?[esc(r.category),r.duration+' phút',money(r.price)]:[esc(r.specialty),esc(r.phone||'—'),badge(r.status)];
  return `<tr><td><div class="person-cell">${kind==='services'?'<span class="service-avatar">'+icon('spark',19)+'</span>':avatar(r.name)}<strong>${esc(r.name)}</strong></div></td>${cells.map(c=>`<td>${c}</td>`).join('')}<td><button class="icon-btn" data-edit="${kind}" data-id="${r.id}" aria-label="Chỉnh sửa">${icon('edit',17)}</button></td></tr>`;
  }).join('')}</tbody></table></div>`;
 }
@@ -201,7 +201,7 @@ function editForm(kind,key){
  const r=key?state[kind].find(x=>x.id===key):{};if(!r)return;
  modal={kind,key};
  let fields='';
- if(kind==='customers')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+field('Ngày sinh (không bắt buộc)','birthDate',r.birthDate,'date',`min="0001-01-01" max="${state.today}"`)+textArea('Ghi chú', 'notes',r.notes);
+ if(kind==='customers')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+field('Ngày tháng năm sinh (không bắt buộc)','birthDate',r.birthDate,'date',`min="0001-01-01" max="${state.today}"`)+textArea('Ghi chú', 'notes',r.notes);
  if(kind==='services')fields=field('Tên dịch vụ','name',r.name,'text','required maxlength="120"')+field('Nhóm dịch vụ','category',r.category,'text','required maxlength="120"')+field('Thời lượng (phút)','duration',r.duration||60,'number','required min="5" max="480"')+field('Giá (VNĐ)','price',r.price??0,'number','required min="0" max="1000000000"');
  if(kind==='staff')fields=field('Họ tên','name',r.name,'text','required maxlength="120"')+field('Số điện thoại','phone',r.phone,'tel','maxlength="30"')+field('Chuyên môn','specialty',r.specialty,'text','required maxlength="120"')+selectField('Trạng thái','status',['Đang làm việc','Tạm nghỉ'].map(x=>[x,x]),r.status||'Đang làm việc');
  if(kind==='bookings'){
