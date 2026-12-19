@@ -27,15 +27,16 @@ export function deviceDecision(all,body,ctx){
 export function deviceClockCheck(all,body,ctx){
  const staff=linkedStaff(all,ctx.email),id=deviceId(ctx.uid,body.token);
  const d=all.devices.find(x=>x.id===id&&x.uid===ctx.uid&&x.staffId===staff?.id);
- let error='';
- if(!d||d.status!=='approved')error='Thiết bị chưa được chủ tiệm duyệt.';
+ let error='',reason='';
+ if(!d||d.status!=='approved'){error='Thiết bị chưa được chủ tiệm duyệt.';reason=error;}
  else {
   const net=networkStatus(ctx.ip,ctx.network);
   if(!net.ready)error='Máy chủ chưa xác minh được IP mạng. Vui lòng báo chủ tiệm.';
   else if(!net.configured)error='Chủ tiệm chưa cấu hình mạng chấm công.';
   else if(!net.match)error='IP hiện tại chưa khớp mạng tiệm. Hãy nhờ chủ tiệm kiểm tra cấu hình Wi-Fi.';
+  reason=error;
  }
- return {error,event:{id:randomUUID(),deviceId:id,staffId:staff?.id||'',uid:ctx.uid,type:error?'denied':'clock-'+(body.action==='out'?'out':'in'),ip:ctx.ip||'',at:ctx.now}};
+ return {error,event:{id:randomUUID(),deviceId:id,staffId:staff?.id||'',uid:ctx.uid,type:error?'denied':'clock-'+(body.action==='out'?'out':'in'),ip:ctx.ip||'',at:ctx.now,...(reason?{reason}:{})}};
 }
 export function deviceSelf(all,ctx){
  const staff=linkedStaff(all,ctx.email);
@@ -54,7 +55,7 @@ export function deviceClock(all,body,ctx){
   return {writes:[['attendance',row],['deviceEvents',event]],result:{ok:true}};
  }catch(e){
   if(!e.httpCode)throw e;
-  return {writes:[['deviceEvents',{...event,type:'denied'}]],error:e.message,httpCode:e.httpCode};
+  return {writes:[['deviceEvents',{...event,type:'denied',reason:e.message}]],error:e.message,httpCode:e.httpCode};
  }
 }
 export function deviceAlerts(all,now=Date.now()){

@@ -304,7 +304,7 @@ function attendancePage(){
  <section class="panel settings-panel"><h2>Cảnh báo và nhật ký thiết bị</h2>
  <p>Hiển thị tối đa 200 sự kiện gần nhất. IP được máy chủ ghi nhận khi có thể xác minh mạng.</p>
  ${(state.deviceEvents||[]).map(e=>`<div class="setting-row"><span>${esc(lookup('staff',e.staffId).name)} · ${esc(({new:'⚠ Thiết bị mới',denied:'⚠ Chấm công bị từ chối',approved:'Đã duyệt',revoked:'Đã thu hồi','clock-in':'Chấm vào','clock-out':'Chấm ra'})[e.type]||e.type)}</span>
- <small>${esc(new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'medium'}).format(new Date(e.at)))} · IP ${esc(e.ip||'Chưa xác minh')}</small></div>`).join('')||'<p>Chưa có sự kiện.</p>'}
+ <small>${esc(new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'medium'}).format(new Date(e.at)))} · IP ${esc(e.ip||'Chưa xác minh')}${e.reason?` · ${esc(e.reason)}`:''}</small></div>`).join('')||'<p>Chưa có sự kiện.</p>'}
  </section>
  <section class="panel settings-panel"><h2>Ghi chấm công thủ công</h2><p>Dùng khi kết nối mạng gặp lỗi. Ghi rõ lý do để đối soát.</p>
  <form id="manual-attendance"><div class="fields">
@@ -521,7 +521,7 @@ function settingsPage(){
  ${state.onlineEnabled?`<p><a href="${esc(url)}" target="_blank" rel="noopener">Mở trang đặt lịch của khách</a></p><button class="secondary" data-action="copy-link">Sao chép liên kết</button>`:''}</section>
  <section class="panel settings-panel"><h2>Wi-Fi chấm công</h2><p>Kết nối Wi-Fi tiệm rồi lưu IP công khai hiện tại. KTV đăng nhập và chọn Chấm công của tôi ở Hoạt động của tiệm.</p>
  <p>${state.networkConfigured?'Đã cấu hình IP mạng.':'Chưa cấu hình IP mạng.'}</p>
- <form id="network-form"><div class="fields">${field('IP công khai của tiệm','ip','','text','required readonly maxlength="45"')}<label><input type="checkbox" name="ipv6Subnet" ${state.networkSubnet?'checked':''}> Cho phép các địa chỉ IPv6 trong cùng mạng /64</label><small>Chỉ bật khi tiệm dùng IPv6 và các thiết bị cùng mạng /64.</small>
+ <form id="network-form"><div class="fields">${field('IP công khai của tiệm','ip','','text','required readonly maxlength="45"')}<label><input type="checkbox" name="ipv6Subnet" ${state.networkSubnet?'checked':''}> Cho phép các địa chỉ IPv6 trong cùng mạng /64</label><small>IPv6 có thể khác nhau trên từng thiết bị. Bật tùy chọn này khi các thiết bị dùng chung tiền tố /64. Phạm vi /64 có thể rộng hơn Wi-Fi của tiệm.</small>
  ${state.networkConfigured?'<label><input type="checkbox" name="append" checked> Giữ mạng đã lưu và thêm IP hiện tại</label>':''}</div><p id="network-info" class="muted" role="status">Đang kiểm tra kết nối mạng…</p><p class="form-error" role="alert"></p><button class="primary" type="submit" disabled>Lưu mạng</button></form></section>
  <section class="panel settings-panel"><h2>Tài khoản nhân viên</h2><p>Nhân viên tạo tài khoản và xác minh email trước khi được thêm vào tiệm.</p>
  ${(state.members||[]).filter(m=>m.role==='staff').map(m=>`<div class="setting-row"><span>${esc(m.email)}</span><button class="danger-text" data-action="remove-member" data-id="${esc(m.uid)}">Gỡ quyền</button></div>`).join('')}
@@ -533,7 +533,7 @@ function bindSettings(){
   const info=$('#network-info'),btn=net.querySelector('[type=submit]');
   const observe=cloudConfig?directApi('workforce/network'):Promise.resolve({ready:true,ip:state.networkObserved});
   observe.then(d=>{if(!net.isConnected)return;if(!d.ready){info.textContent='Chưa xác minh được mạng. Vui lòng thử lại sau.';return}
-   net.elements.ip.value=d.ip||'';net.elements.ipv6Subnet.disabled=!d.ip.includes(':');info.textContent='IP được máy chủ nhận diện. Hãy kiểm tra đang dùng mạng tiệm.';btn.disabled=false;
+   net.elements.ip.value=d.ip||'';const isIpv6=!!d.ip?.includes(':');net.elements.ipv6Subnet.disabled=!isIpv6;net.elements.ipv6Subnet.checked=isIpv6;info.textContent=isIpv6?'Đã nhận diện IPv6 và chọn /64. Hãy xác nhận đang dùng Wi-Fi tiệm rồi lưu mạng.':'IP được máy chủ nhận diện. Hãy kiểm tra đang dùng mạng tiệm.';btn.disabled=false;
   }).catch(()=>{if(net.isConnected)info.textContent='Không kết nối được máy chủ chấm công. Tải lại trang để thử lại.'});
   net.onsubmit=async e=>{e.preventDefault();try{await api('owner/network','POST',{ip:net.elements.ip.value,ipv6Subnet:net.elements.ipv6Subnet.checked&&!net.elements.ipv6Subnet.disabled,append:!!net.elements.append?.checked});await refresh();toast('Đã lưu mạng tiệm.')}catch(err){net.querySelector('.form-error').textContent=err.message}};
  }

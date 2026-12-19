@@ -19,3 +19,11 @@ test('owner can retain IPv4 while adding an IPv6 network',()=>{
  assert.ok(networkMatches('2001:db8:1:2::abcd',network));
  assert.equal(networkMatches('2001:db8:1:3::1',network),false);
 });
+
+test('shop IPv6 privacy addresses match only after the owner enables the shared prefix',()=>{
+ const owner='2402:800:621e:736b:dc3:7583:792c:ff5f';
+ const employee='2402:800:621e:736b:9cee:ff17:5fab:817e';
+ assert.equal(networkMatches(employee,makeNetwork(owner,false)),false);
+ assert.equal(networkMatches(employee,makeNetwork(owner,true)),true);
+ assert.equal(networkMatches('2402:800:621e:736c::1',makeNetwork(owner,true)),false);
+});
