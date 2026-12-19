@@ -11,3 +11,5 @@ coverage/
 
 # Temporary deployment credentials
 gha-creds-*.json
+
+*-debug.log

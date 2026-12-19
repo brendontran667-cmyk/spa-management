@@ -1,9 +1,10 @@
+import { financialEvent } from './functions/financial-audit.js';
 import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './functions/devices.js';
 import { deletionSections, deletionPlan, statusCorrection, manualAttendance } from './functions/maintenance.js';
 import { randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
 import { prepareOrder, nextOrderStatus } from './functions/orders.js';
-import { businessKinds, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash, makeNetwork, addNetwork, networkStatus } from './functions/workforce.js';
+import { businessKinds, salaryHistory, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash, makeNetwork, addNetwork, networkStatus } from './functions/workforce.js';
 import { validBirthDate } from './functions/birth-date.js';
 
 export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
@@ -15,6 +16,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     db.prepare('INSERT INTO records VALUES(?,?,?,?,?)').run(id,tenant,kind,JSON.stringify(data),new Date().toISOString());
   };
   const update=(tenant,kind,id,data)=>db.prepare('UPDATE records SET data=? WHERE tenant_id=? AND kind=? AND id=?').run(JSON.stringify(data),tenant,kind,id);
+  const auditWrite=(action,details)=>insert(tenant,'financialAudit',{id:randomUUID(),...financialEvent(action,user.id,details)});
   const transact=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}};
   const shop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
   if(shop&&req.method==='GET'){
@@ -86,7 +88,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     const section=url.searchParams.get('section');unlock(section);
     const all=allFor(tenant);
     if(section==='attendance'){json(res,200,{attendance:all.attendance,devices:all.devices.map(({uid,...d})=>d),deviceEvents:[...all.deviceEvents].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,200),staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});return true;}
-    if(section==='payroll'){json(res,200,{earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});return true;}
+    if(section==='payroll'){json(res,200,{financialAudit:list(tenant,'financialAudit').sort((a,b)=>b.at.localeCompare(a.at)).slice(0,100),earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});return true;}
     if(section==='staff'){const sum=totals(all);json(res,200,{staff:all.staff.map(s=>({...s,earnings:sum[s.id]}))});return true;}
     if(section==='settings'){
       const members=db.prepare('SELECT id AS uid,role,email FROM users WHERE tenant_id=?').all(tenant);
@@ -116,6 +118,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
       const plan=deletionPlan(allFor(tenant),b.kind,b.id);
       if(plan.fingerprint!==b.fingerprint)fail(409,'Dữ liệu đã thay đổi. Vui lòng xem lại.');
       for(const x of plan.items)db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,x.kind,x.id);
+      auditWrite('delete',{items:plan.items});
     });
     json(res,200,{ok:true});return true;
   }
@@ -157,6 +160,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
         const existing=list(tenant,kind).some(x=>x.id===id);
         if(existing)update(tenant,kind,id,data);else insert(tenant,kind,row);
       }
+      if(['payroll','payment','reconcile'].includes(action))auditWrite('workforce-'+action,{records:plan.writes.map(([kind,row])=>({kind,id:row.id,paidAt:row.paidAt||'',total:row.total??null,commission:row.commission??null}))});
       return plan.result;
     });
     json(res,200,result);return true;
@@ -183,6 +187,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
       if(plan.remove.length&&!b.confirmFinancialImpact)fail(409,'Cần xác nhận ảnh hưởng đến thu nhập.');
       for(const x of plan.remove)db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,x.kind,x.id);
       if(plan.earning)insert(tenant,'earnings',plan.earning);
+      if(plan.earning||plan.remove.length)auditWrite('booking-status',{bookingId:row.id,from:row.status,to:plan.next.status,earning:plan.earning,removed:plan.remove});
       const {id,...data}=plan.next;update(tenant,'bookings',id,data);
     });
     json(res,200,{ok:true});return true;
@@ -209,12 +214,12 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
         db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,kind,key);return {ok:true};
       }
       const data=validate(tenant,kind,b,key),id=key||randomUUID();
-      if(kind==='staff')guardStaff(existing,data,all);
+      if(kind==='staff'){guardStaff(existing,data,all);data.salaryHistory=salaryHistory(existing,data,localDate());}
       if(kind==='staff'&&data.accountEmail&&all.staff.some(x=>x.id!==key&&x.accountEmail===data.accountEmail))fail(409,'Email đã liên kết với KTV khác.');
       if(kind==='bookings'){
         const next={id,...data},earning=bookingEarning(existing,next,all,localDate());
         if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
-        if(earning)insert(tenant,'earnings',earning);
+        if(earning){insert(tenant,'earnings',earning);auditWrite('booking-completed',{bookingId:id,earning});}
       }
       if(key)update(tenant,kind,key,data);else insert(tenant,kind,{id,...data});
       return {id,...data};

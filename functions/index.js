@@ -1,3 +1,7 @@
+import { orderData } from './order-queries.js';
+import { financialEvent } from './financial-audit.js';
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { linkFamilySpa, familyPage, syncFamilyOrder, routedSpa } from './familybox.js';
 import { releaseVersion } from './release.js';
 import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './devices.js';
 import { deletionSections, deletionPlan, statusCorrection, directIp, manualAttendance } from './maintenance.js';
@@ -7,7 +11,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './access.js';
-import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, trustedClientIp, networkHash, makeNetwork, addNetwork, networkStatus } from './workforce.js';
+import { businessKinds, salaryHistory, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, trustedClientIp, networkHash, makeNetwork, addNetwork, networkStatus } from './workforce.js';
 import { validBirthDate } from './birth-date.js';
 import { prepareOrder, nextOrderStatus } from './orders.js';
 
@@ -140,9 +144,9 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       await publicRate(req,tenant);
       const t=tenantRef(tenant), records=t.collection('records');
       await db.runTransaction(async tx=>{
-        const [ts,rs]=await Promise.all([tx.get(t),tx.get(records)]);
+        const [ts,all]=await Promise.all([tx.get(t),orderData(tx,records,req.body?.date,unpack)]);
         if(!ts.exists||!ts.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
-        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today(),{publicOrder:true});
+        const {newCustomer,booking}=prepareOrder(req.body,all,today(),{publicOrder:true});
         if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
         tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
         tx.update(t,{revision:FieldValue.increment(1)});
@@ -176,10 +180,16 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       return res.json({revision});
     }
     if(path==='/api/state'&&req.method==='GET'){
-      const [ts,rs,ss]=await Promise.all([t.get(),records.get(),security.get()]);
+      const day=today(),end=new Date(day+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+7);
+      const base=records.where('kind','in',['customers','services','staff','devices']);
+      const dates=records.where('data.date','>=',day).where('data.date','<=',end.toISOString().slice(0,10));
+      const events=records.where('data.at','>',new Date(Date.now()-86400000).toISOString());
+      const [ts,rs,ds,es,ss]=await db.runTransaction(tx=>Promise.all([tx.get(t),tx.get(base),tx.get(dates),role==='admin'?tx.get(events):Promise.resolve({docs:[]}),tx.get(security)]),{readOnly:true});
       if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
-      const all=unpack(rs);
-      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
+      const all=unpack({docs:[...rs.docs,...ds.docs.filter(d=>d.data().kind==='bookings'||d.data().kind==='attendance'&&d.data().data.date===day),...es.docs.filter(d=>d.data().kind==='deviceEvents')]});
+      const external=await t.collection('familyBoxOrders').where('day','>=',today()).where('day','<=',end.toISOString().slice(0,10)).get();
+      const familyBoxActivity=external.docs.map(d=>d.data()).filter(x=>!x.detached).map(({id,source,day,hour,customerName,service,status})=>({id,source,day,hour,customerName,service,status}));
+      return res.json({familyBoxActivity,user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
     }
     if(path==='/api/pin/set'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');
@@ -219,16 +229,24 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.');
       const section=req.query.section;
       await requireUnlock(req,user,tenant,section);
-      const [ts,rs]=await Promise.all([t.get(),records.get()]);
+      const sectionKinds={attendance:['attendance','devices','deviceEvents','staff'],payroll:['earnings','payroll','staff','bookings','customers','services'],staff:['staff','earnings','payroll'],settings:[],revenue:['bookings'],customers:['customers'],services:['services'],bookings:['bookings']};
+      const selected=sectionKinds[section];
+      const [ts,rs]=await db.runTransaction(tx=>Promise.all([tx.get(t),tx.get(selected.length?records.where('kind','in',selected):records.where('kind','==','__none__'))]),{readOnly:true});
       const all=unpack(rs);
       if(section==='attendance')return res.json({attendance:all.attendance,devices:all.devices.map(({uid,...d})=>d),deviceEvents:[...all.deviceEvents].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,200),staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});
-      if(section==='payroll')return res.json({earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});
+      if(section==='payroll'){
+        const log=await t.collection('financialAudit').orderBy('at','desc').limit(100).get();
+        return res.json({financialAudit:log.docs.map(d=>d.data()),earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});
+      }
       if(section==='staff')return res.json({staff:all.staff.map(x=>({...x,earnings:totals(all)[x.id]}))});
       if(section==='settings'){
         const members=await db.collection('spaflowMembers').where('tenant','==',tenant).get();
-        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkSubnet:!!ts.data().network?.subnetHash,networkProxyReady:!!trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),networkObserved:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
+        return res.json({familyBoxSpaId:ts.data().familyBoxSpaId??null,networkConfigured:!!ts.data().network?.ipHash,networkSubnet:!!ts.data().network?.subnetHash,networkProxyReady:!!trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),networkObserved:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
       }
-      if(section==='revenue')return res.json({bookings:all.bookings});
+      if(section==='revenue'){
+        const external=await t.collection('familyBoxOrders').where('paidAt','>',0).get();
+        return res.json({bookings:all.bookings,familyBoxOrders:external.docs.map(d=>d.data())});
+      }
       return res.json({[section]:all[section]});
     }
     if(path==='/api/workforce/network-check'&&req.method==='GET'){
@@ -254,6 +272,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       });
       return res.json({ok:true});
     }
+    const auditWrite=(tx,action,details)=>tx.create(t.collection('financialAudit').doc(),financialEvent(action,user.uid,details));
     const deletion=path.match(/^\/api\/owner\/delete\/(preview|confirm)$/);
     if(deletion&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được xóa.');
@@ -271,6 +290,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         if(plan.fingerprint!==fingerprint)fail(409,'Dữ liệu đã thay đổi. Vui lòng xem lại.');
         if(plan.items.length>400)fail(400,'Có quá nhiều dữ liệu liên quan. Hãy xóa từng phần trước.');
         for(const item of plan.items)tx.delete(records.doc(item.id));
+        auditWrite(tx,'delete',{items:plan.items});
         tx.update(t,{revision:FieldValue.increment(1)});
       });
       return res.json({ok:true});
@@ -318,9 +338,19 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         const plan=workforcePlan(action,req.body||{},unpack(rs),{email:user.email,uid:user.uid,today:today(),time:vnTime(),ip:directIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS),network:ts.data().network});
         for(const [kind,row] of plan.writes){const {id,...data}=row;tx.set(records.doc(id),{kind,data});}
         if(plan.writes.length)tx.update(t,{revision:FieldValue.increment(1)});
+        if(['payroll','payment','reconcile'].includes(action))auditWrite(tx,'workforce-'+action,{records:plan.writes.map(([kind,row])=>({kind,id:row.id,paidAt:row.paidAt||'',total:row.total??null,commission:row.commission??null}))});
         return plan.result;
       });
       return res.json(result);
+    }
+    if(['/api/owner/familybox/link','/api/owner/familybox/sync'].includes(path)&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được liên kết.');
+      await requireUnlock(req,user,tenant,'settings');
+      if(path.endsWith('/link')){
+        await linkFamilySpa(db,tenant,user.email,req.body?.spaId);
+        return res.json({ok:true});
+      }
+      return res.json(await familyPage(db,tenant,req.body?.cursor));
     }
     if(path==='/api/owner/online'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
@@ -360,9 +390,9 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     }
     if(path==='/api/activity/orders'&&req.method==='POST'){
       const result=await db.runTransaction(async tx=>{
-        const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
+        const [ts,ms,all]=await Promise.all([tx.get(t),tx.get(member),orderData(tx,records,req.body?.date,unpack)]);
         if(!ts.exists||!ms.exists||ms.data().tenant!==tenant)fail(403,'Không có quyền.');
-        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today());
+        const {newCustomer,booking}=prepareOrder(req.body,all,today());
         if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
         tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
         tx.update(t,{revision:FieldValue.increment(1)});
@@ -383,6 +413,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         if(plan.remove.length&&!req.body?.confirmFinancialImpact)fail(409,'Cần xác nhận ảnh hưởng đến thu nhập.');
         for(const x of plan.remove)tx.delete(records.doc(x.id));
         if(plan.earning){const {id,...data}=plan.earning;tx.create(records.doc(id),{kind:'earnings',data});}
+        if(plan.earning||plan.remove.length)auditWrite(tx,'booking-status',{bookingId:b.id,from:b.status,to:plan.next.status,earning:plan.earning,removed:plan.remove});
         const {id,...data}=plan.next;tx.set(records.doc(id),{kind:'bookings',data});
         tx.update(t,{revision:FieldValue.increment(1)});
       });
@@ -424,13 +455,13 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         tx.delete(record);
       }else{
         const data=validate(kind,req.body,all,key);
-        if(kind==='staff')guardStaff(existing,data,all);
+        if(kind==='staff'){guardStaff(existing,data,all);data.salaryHistory=salaryHistory(existing,data,today());}
         if(kind==='staff'&&data.accountEmail&&all.staff.some(x=>x.id!==key&&x.accountEmail===data.accountEmail))fail(409,'Email đã liên kết với KTV khác.');
         if(kind==='bookings'){
           const next={id:record.id,...data};
           const earning=bookingEarning(existing,next,all,today());
           if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
-          if(earning){const {id,...entry}=earning;tx.create(records.doc(id),{kind:'earnings',data:entry});}
+          if(earning){const {id,...entry}=earning;tx.create(records.doc(id),{kind:'earnings',data:entry});auditWrite(tx,'booking-completed',{bookingId:next.id,earning});}
         }
         tx.set(record,{kind,data});
         tx.update(t,{revision:FieldValue.increment(1)});
@@ -444,4 +475,12 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     if(!e.httpCode)console.error('SpaFlow request failed',e);
     return res.status(e.httpCode||500).json({error:e.httpCode?e.message:'Có lỗi xảy ra. Vui lòng thử lại.'});
   }
+});
+
+export const syncFamilyBooking=onDocumentWritten({document:'bookings/{id}',region:'asia-southeast1',retry:true},async event=>{
+ const before=event.data?.before.data(),after=event.data?.after.data();
+ await syncFamilyOrder(db,event.params.id,routedSpa(before,null));
+});
+export const syncFamilyReceipt=onDocumentWritten({document:'receipts/{id}',region:'asia-southeast1',retry:true},async event=>{
+ await syncFamilyOrder(db,event.params.id,event.data?.before.data()?.spa_id??null);
 });

@@ -76,7 +76,7 @@ Sau khi đăng nhập Firebase CLI, chạy trong thư mục dự án:
 
 ```bash
 npx -y firebase-tools@latest hosting:sites:create spaflow-tn-spa-bmt-667 --project tn-spa-bmt-667
-npx -y firebase-tools@latest deploy --project tn-spa-bmt-667 --only functions:spaflow:spaflowApi,hosting
+npx -y firebase-tools@latest deploy --project tn-spa-bmt-667 --only functions:spaflow,hosting
 ```
 
 Chỉ chạy lệnh tạo site một lần. Khi site đã tồn tại trong dự án, bỏ qua bước tạo.
@@ -157,3 +157,54 @@ Kiểm tra mạng. IP động, VPN, mạng khách và IPv4/IPv6 khác nhau có t
 không khớp. Nếu máy chủ chưa xác minh được IP, kiểm tra cấu hình ingress
 SPAFLOW_TRUSTED_PROXY_IPS trước khi sử dụng chấm công mạng. Không điền IP proxy
 phỏng đoán và không tắt kiểm tra mạng để xử lý lỗi.
+
+## Family Box và SpaFlow
+
+Hai ứng dụng dùng chung Firebase `tn-spa-bmt-667`. SpaFlow đọc quyền đối tác
+từ `system/access` và danh mục tiệm từ `system/business`. Chủ SpaFlow cần dùng
+email đã được Family Box cấp vai trò đối tác cho đúng mã tiệm. Vào Cài đặt →
+Liên kết Family Box, nhập mã tiệm. Mỗi mã chỉ liên kết với một không gian SpaFlow.
+
+Đơn tại spa lấy mã tiệm từ phân bổ của Family Box. Đơn tại nhà chỉ được chuyển
+khi chủ nền tảng phân bổ rõ ràng trong Family Box. Cần phát hành thay đổi
+Family Box tương ứng để có thao tác này. Đơn chưa phân bổ sẽ không xuất hiện
+trong SpaFlow. Chủ tiệm có thể đồng bộ lịch sử theo từng trang trong Cài đặt.
+
+Sự kiện Firestore cập nhật bản sao theo mã đơn. Biên nhận Family Box là nguồn
+xác nhận tiền đã thu. Giá trị đơn và phần tiệm được hiển thị riêng. Đơn tại nhà
+có thể có phần tiệm bằng 0 theo quy tắc chia tiền hiện hành của Family Box.
+SpaFlow chưa chuyển tiền, tự phân chia lại hoặc tạo bảng lương từ đơn Family Box.
+Cần thống nhất quy tắc chia tiền và người nhận trước khi bật nghiệp vụ đó.
+Đơn đã thu bị thay đổi phân bổ được giữ lại và đánh dấu để đối soát.
+
+## Kiểm thử và vận hành
+
+Sau khi cài `npm ci --prefix functions`, chạy `npm test` và
+`npm run build:release`. Kiểm thử tích hợp dùng dự án giả và không kết nối dữ liệu thật.
+
+```bash
+npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'
+```
+
+Trước phát hành, tạo bản sao lưu Firestore, kiểm tra quyền đọc và thử phục hồi
+trên dự án riêng. Sao lưu toàn bộ dự án dùng chung cần được quản trị viên Family Box
+phê duyệt. Không triển khai Firestore Rules hoặc xóa dữ liệu dùng chung từ repo này.
+Triển khai SpaFlow bằng codebase riêng và Hosting riêng. Hai repo cần phát hành
+phối hợp. Theo dõi lỗi các hàm syncFamilyBooking và syncFamilyReceipt sau phát hành.
+Có thể chạy lại đồng bộ lịch sử từ Cài đặt nếu sự kiện bị gián đoạn.
+
+## Giới hạn mở rộng
+
+API vẫn đọc nhiều bản ghi trong giao dịch ghi để kiểm tra trùng lịch và quan hệ.
+Đọc hoạt động đã loại dữ liệu lương và thu nhập khỏi truy vấn. Với tiệm có nhiều
+lịch sử, cần đo chi phí, độ trễ và giới hạn giao dịch trước khi tăng tải.
+Bước tiếp theo là khóa lịch theo tài nguyên và ngày, phân trang sổ tài chính,
+lưu tổng hợp theo tháng và chuyển tác vụ đối soát sang hàng đợi. Chưa có kiểm thử
+tải chứng minh giới hạn số tiệm. Kiểm tra định kỳ quyền đối tác, nhật ký,
+chính sách lưu dữ liệu cá nhân và ngân sách Firebase.
+
+Bảng lương đã chốt và khoản đã chi được bảo vệ khỏi xóa dây chuyền.
+Thay đổi lương cố định được lưu theo tháng. Với hồ sơ cũ chưa có lịch sử lương,
+chủ tiệm cần xác nhận mức lương lịch sử khi chốt. Các thao tác tài chính mới
+có nhật ký riêng. Điều chỉnh khoản đã chi cần đối soát thủ công trước khi mở
+chức năng bút toán điều chỉnh.

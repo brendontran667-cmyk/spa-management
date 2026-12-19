@@ -37,12 +37,25 @@ export function reconcileEarning(booking,all){
  if(booking.status!=='Hoàn thành')fail(400,'Đơn chưa hoàn thành.');
  return earningFor(booking,all,booking.completedDate||booking.date);
 }
-export function makePayroll(staff,month,all,today){
+export function salaryHistory(old,next,today){
+ const history=[...(old?.salaryHistory||[])];
+ if(next.employmentType!=='fulltime')return [];
+ if(!history.length||old?.baseSalary!==next.baseSalary){
+  const month=monthOf(today);
+  const filtered=history.filter(x=>x.month!==month);
+  return [...filtered,{month,amount:next.baseSalary}].sort((a,b)=>a.month.localeCompare(b.month));
+ }
+ return history;
+}
+export function makePayroll(staff,month,all,today,confirmedBase){
  if(staff.employmentType!=='fulltime'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>=monthOf(today))fail(400,'Chỉ chốt lương toàn thời gian của tháng đã kết thúc.');
  if(all.payroll.some(x=>x.staffId===staff.id&&x.month===month))fail(409,'Tháng này đã chốt lương.');
+ const rate=[...(staff.salaryHistory||[])].filter(x=>x.month<=month).sort((a,b)=>b.month.localeCompare(a.month))[0];
+ const base=rate?.amount??confirmedBase;
+ if(!Number.isSafeInteger(base)||base<0||base>1000000000)fail(409,'Chưa có mức lương lịch sử cho tháng này. Chủ tiệm cần xác nhận mức lương khi chốt.');
  const entries=all.earnings.filter(x=>x.staffId===staff.id&&x.month===month&&x.employmentType==='fulltime');
  const commission=entries.reduce((n,x)=>n+x.commission,0);
- return {id:'payroll_'+staff.id+'_'+month,staffId:staff.id,month,baseSalary:staff.baseSalary||0,commission,total:(staff.baseSalary||0)+commission,earningIds:entries.map(x=>x.id),paidAt:'',paidBy:''};
+ return {id:'payroll_'+staff.id+'_'+month,staffId:staff.id,month,baseSalary:base,commission,total:base+commission,earningIds:entries.map(x=>x.id),paidAt:'',paidBy:''};
 }
 export function totals(all){
  return Object.fromEntries(all.staff.map(s=>{
@@ -147,7 +160,7 @@ export function workforcePlan(path,body,all,ctx){
   if(!s)fail(404,'Không tìm thấy KTV.');
   const month=String(body.month||'');
   if(all.bookings.some(b=>b.staffId===s.id&&b.status==='Hoàn thành'&&monthOf(b.completedDate||b.date)===month&&!all.earnings.some(e=>e.bookingId===b.id)))fail(409,'Hãy đồng bộ đơn hoàn thành trước khi chốt lương.');
-  const row=makePayroll(s,month,all,today);
+  const row=makePayroll(s,month,all,today,body.confirmedBase===undefined?undefined:Number(body.confirmedBase));
   return {writes:[['payroll',row]],result:{ok:true}};
  }
  if(path==='payment'){

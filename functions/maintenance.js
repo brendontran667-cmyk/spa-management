@@ -19,6 +19,7 @@ export function deletionPlan(all,kind,id){
   for(const a of all.attendance)if(sets.staff.has(a.staffId))add('attendance',a.id);
  }
  const items=kinds.flatMap(k=>[...sets[k]].sort().map(id=>({kind:k,id})));
+ if(items.some(x=>x.kind==='payroll'||x.kind==='earnings'&&all.earnings.find(e=>e.id===x.id)?.paidAt))fail(409,'Dữ liệu liên quan đến bảng lương hoặc khoản đã chi. Hãy giữ hồ sơ tài chính để đối soát.');
  const fingerprint=createHash('sha256').update(JSON.stringify(items.map(({kind,id})=>[kind,all[kind].find(x=>x.id===id)||{id}]))).digest('hex');
  return {items,fingerprint,counts:Object.fromEntries(kinds.map(k=>[k,sets[k].size]))};
 }
@@ -39,6 +40,7 @@ export function statusCorrection(all,booking,status,today,authorized=false){
  const removedEarnings=status==='Hoàn thành'?[]:earnings;
  const ids=new Set(removedEarnings.map(e=>e.id));
  const removedPayroll=all.payroll.filter(p=>(p.earningIds||[]).some(id=>ids.has(id)));
+ if(removedPayroll.length||removedEarnings.some(e=>e.paidAt))fail(409,'Đơn đã liên kết với bảng lương hoặc khoản đã chi. Cần đối soát tài chính trước khi sửa.');
  const next={...booking,status};
  let earning=null;
  if(status==='Hoàn thành'&&booking.status!=='Hoàn thành'){

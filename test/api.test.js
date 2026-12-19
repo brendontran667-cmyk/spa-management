@@ -92,11 +92,13 @@ test('owner PIN, activity orders, online booking and tenant isolation',async()=>
     const bookingKey=await unlock('bookings');
     assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy',confirmFinancialImpact:true},staff)).status,423);
     assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy'},a,bookingKey)).status,409);
-    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy',confirmFinancialImpact:true},a,bookingKey)).status,200);
-    const preview=await request('owner/delete/preview','POST',{kind:'customers',id:activity.customers[0].id},a,customersKey);
-    assert.equal(preview.status,200);assert.equal(preview.data.counts.bookings,1);
-    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:'wrong'},a,customersKey)).status,409);
-    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:preview.data.fingerprint},a,customersKey)).status,200);
+    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy',confirmFinancialImpact:true},a,bookingKey)).status,409);
+    assert.equal((await request('owner/delete/preview','POST',{kind:'customers',id:activity.customers[0].id},a,customersKey)).status,409);
+    const unused=(await request('customers','POST',{name:'Khách thử'},a,customersKey)).data;
+    const preview=await request('owner/delete/preview','POST',{kind:'customers',id:unused.id},a,customersKey);
+    assert.equal(preview.status,200);assert.equal(preview.data.counts.bookings,0);
+    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:unused.id,fingerprint:'wrong'},a,customersKey)).status,409);
+    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:unused.id,fingerprint:preview.data.fingerprint},a,customersKey)).status,200);
     const manualKey=await unlock('attendance');
     assert.equal((await request('owner/attendance/manual','POST',{staffId:fullStaff.id,date:localDate(),clockIn:'08:00',clockOut:'17:00',reason:'Kiểm tra'},a,manualKey)).status,200);
 
