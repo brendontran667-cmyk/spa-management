@@ -179,11 +179,13 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       return res.json({revision});
     }
     if(path==='/api/state'&&req.method==='GET'){
-      const activityRecords=records.where('kind','in',['customers','services','staff','bookings','attendance','devices','deviceEvents']);
-      const [ts,rs,ss]=await db.runTransaction(tx=>Promise.all([tx.get(t),tx.get(activityRecords),tx.get(security)]),{readOnly:true});
+      const day=today(),end=new Date(day+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+7);
+      const base=records.where('kind','in',['customers','services','staff','devices']);
+      const dates=records.where('data.date','>=',day).where('data.date','<=',end.toISOString().slice(0,10));
+      const events=records.where('data.at','>',new Date(Date.now()-86400000).toISOString());
+      const [ts,rs,ds,es,ss]=await db.runTransaction(tx=>Promise.all([tx.get(t),tx.get(base),tx.get(dates),role==='admin'?tx.get(events):Promise.resolve({docs:[]}),tx.get(security)]),{readOnly:true});
       if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
-      const all=unpack(rs);
-      const end=new Date(today()+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+7);
+      const all=unpack({docs:[...rs.docs,...ds.docs.filter(d=>d.data().kind==='bookings'||d.data().kind==='attendance'&&d.data().data.date===day),...es.docs.filter(d=>d.data().kind==='deviceEvents')]});
       const external=await t.collection('familyBoxOrders').where('day','>=',today()).where('day','<=',end.toISOString().slice(0,10)).get();
       const familyBoxActivity=external.docs.map(d=>d.data()).filter(x=>!x.detached).map(({id,source,day,hour,customerName,service,status})=>({id,source,day,hour,customerName,service,status}));
       return res.json({familyBoxActivity,user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
@@ -458,7 +460,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
           const next={id:record.id,...data};
           const earning=bookingEarning(existing,next,all,today());
           if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
-          if(earning){const {id,...entry}=earning;tx.create(records.doc(id),{kind:'earnings',data:entry});}
+          if(earning){const {id,...entry}=earning;tx.create(records.doc(id),{kind:'earnings',data:entry});auditWrite(tx,'booking-completed',{bookingId:next.id,earning});}
         }
         tx.set(record,{kind,data});
         tx.update(t,{revision:FieldValue.increment(1)});

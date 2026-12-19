@@ -219,7 +219,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
       if(kind==='bookings'){
         const next={id,...data},earning=bookingEarning(existing,next,all,localDate());
         if(next.completedDate||existing?.completedDate)data.completedDate=next.completedDate||existing.completedDate;
-        if(earning)insert(tenant,'earnings',earning);
+        if(earning){insert(tenant,'earnings',earning);auditWrite('booking-completed',{bookingId:id,earning});}
       }
       if(key)update(tenant,kind,key,data);else insert(tenant,kind,{id,...data});
       return {id,...data};

@@ -76,7 +76,7 @@ Sau khi đăng nhập Firebase CLI, chạy trong thư mục dự án:
 
 ```bash
 npx -y firebase-tools@latest hosting:sites:create spaflow-tn-spa-bmt-667 --project tn-spa-bmt-667
-npx -y firebase-tools@latest deploy --project tn-spa-bmt-667 --only functions:spaflow:spaflowApi,hosting
+npx -y firebase-tools@latest deploy --project tn-spa-bmt-667 --only functions:spaflow,hosting
 ```
 
 Chỉ chạy lệnh tạo site một lần. Khi site đã tồn tại trong dự án, bỏ qua bước tạo.
