@@ -16,7 +16,7 @@ test('completion snapshots the split once and locks financial fields',()=>{
  assert.equal(paid.paidAt,'2026-12-19');
 });
 test('full-time payroll closes past months only and includes base plus commission',()=>{
- const a=empty(),s={id:'s',employmentType:'fulltime',baseSalary:5000000};a.staff.push(s);
+ const a=empty(),s={id:'s',employmentType:'fulltime',baseSalary:5000000,salaryHistory:[{month:'2026-01',amount:5000000}]};a.staff.push(s);
  a.earnings.push({id:'earning_b',staffId:'s',month:'2026-11',employmentType:'fulltime',commission:150000});
  assert.throws(()=>makePayroll(s,'2026-12',a,'2026-12-19'));
  const p=makePayroll(s,'2026-11',a,'2026-12-19');assert.equal(p.total,5150000);

@@ -1,0 +1,64 @@
+const requireAdmin=require('node:module').createRequire(__dirname+'/../functions/package.json');
+const {initializeApp}=requireAdmin('firebase-admin/app');
+const {getAuth}=requireAdmin('firebase-admin/auth');
+const {getFirestore}=requireAdmin('firebase-admin/firestore');
+(async()=>{
+ const projectId='demo-spaflow-review';initializeApp({projectId});
+ if(!process.env.FIRESTORE_EMULATOR_HOST||!process.env.FIREBASE_AUTH_EMULATOR_HOST)throw Error('Emulators required');
+ const auth=getAuth(),db=getFirestore(),email='review@example.test',password='TestPassword123!';
+ await auth.createUser({email,password,emailVerified:true});
+ const sign=await fetch('http://127.0.0.1:19099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
+ let token=(await sign.json()).idToken;
+ const base='http://127.0.0.1:15001/api/';
+ async function call(path,body,unlock){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(unlock?{'X-SpaFlow-Unlock':unlock}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(path+' '+r.status+' '+JSON.stringify(d));return d}
+ await call('workspace',{name:'Review test'});await call('pin/set',{pin:'123456'});
+ const unlock=async section=>(await call('pin/unlock',{pin:'123456',section})).unlock;
+ const service=await call('services',{name:'Massage',category:'Test',duration:60,price:200000},await unlock('services'));
+ const staff=await call('staff',{name:'KTV',specialty:'Test',status:'Đang làm việc',employmentType:'fulltime',shiftStart:'08:00',shiftEnd:'17:00',baseSalary:10000000,accountEmail:email},await unlock('staff'));
+ const state=await call('state');
+ await call('activity/orders',{source:'direct',name:'Customer',serviceId:service.id,staffId:staff.id,date:state.today,time:'10:00'});
+ const s=await call('state');const order=s.bookings[0];
+ await call('activity/orders/'+order.id+'/status',{status:'Hoàn thành'});
+ const pay=await call('owner/state?section=payroll',null,await unlock('payroll'));
+ 
+ const assert=require('node:assert/strict');
+ const body={source:'direct',name:'Concurrent',serviceId:service.id,staffId:staff.id,date:state.today,time:'11:00'};
+ const parallel=await Promise.all([1,2].map(()=>fetch(base+'activity/orders',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.status)));
+ assert.deepEqual([...parallel].sort(),[201,409]);
+ const deviceToken=require('node:crypto').randomBytes(32).toString('base64url');
+ const dev=await call('workforce/device',{token:deviceToken,label:'Test browser'});
+ await call('owner/devices',{id:dev.id,status:'approved'},await unlock('attendance'));
+ let denied=false;try{await call('workforce/clock',{token:deviceToken,action:'in'})}catch(e){denied=/403|503/.test(e.message)}assert.ok(denied);
+ 
+ const {syncFamilyOrder}=await import('../functions/familybox.js');
+ const tenant=(await call('state')).user.tenant_id;
+ await db.doc('system/access').set({users:[{email,role:'partner',spaId:4,active:true}]});
+ await db.doc('system/business').set({spas:[{id:4,active:true}]});
+ await call('owner/familybox/link',{spaId:4},await unlock('settings'));
+ const fid='12345678-1234-1234-1234-123456789abc';
+ await db.doc('bookings/'+fid).set({id:fid,mode:'spa',detail:{spaId:4,label:'Massage'},day:state.today,hour:'12:00',name:'Family customer',status:'confirmed'});
+ await syncFamilyOrder(db,fid);
+ assert.equal((await call('state')).familyBoxActivity.length,1);
+ await db.doc('receipts/'+fid).set({spa_id:4,paid_at:123,amount:300000,spa_amount:120000});
+ await syncFamilyOrder(db,fid);await syncFamilyOrder(db,fid);
+ const ext=await call('owner/state?section=revenue',null,await unlock('revenue'));
+ assert.equal(ext.familyBoxOrders.length,1);assert.equal(ext.familyBoxOrders[0].spaAmount,120000);
+ await db.doc('system/access').set({users:[]});
+ await db.doc('bookings/'+fid).update({status:'cancelled'});
+ await syncFamilyOrder(db,fid);
+ assert.equal((await db.doc('spaflowTenants/'+tenant+'/familyBoxOrders/'+fid).get()).data().status,'paid');
+ const ownerToken=token;await auth.createUser({email:'employee@example.test',password,emailVerified:true});
+ await call('owner/members',{email:'employee@example.test'},await unlock('settings'));
+ const employeeSign=await fetch('http://127.0.0.1:19099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'employee@example.test',password,returnSecureToken:true})});
+ token=(await employeeSign.json()).idToken;
+ const employeeState=await call('state');assert.equal(employeeState.user.role,'staff');
+ let ownerDenied=false;try{await call('owner/state?section=customers')}catch(e){ownerDenied=/403/.test(e.message)}assert.ok(ownerDenied);
+ const target=employeeState.customers[0];
+ await call('activity/customers/'+target.id+'/contact',{phone:'0900000000'});
+ token=ownerToken;
+ const firstToken=token;await auth.createUser({email:'review2@example.test',password,emailVerified:true});
+ const sign2=await fetch('http://127.0.0.1:19099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'review2@example.test',password,returnSecureToken:true})});
+ token=(await sign2.json()).idToken;await call('workspace',{name:'Other shop'});const other=await call('state');assert.equal(other.bookings.length,0);assert.equal(other.services.length,0);token=firstToken;
+ console.log('EMULATOR OK',JSON.stringify({bookings:s.bookings.length,earnings:pay.earnings.length,commission:pay.earnings[0]?.commission,concurrent:parallel,unconfiguredNetworkDenied:denied,otherTenantEmpty:other.bookings.length===0,staffOwnerDenied:ownerDenied,staffCanFillMissingContact:true}));
+
+})().catch(e=>{console.error(e);process.exitCode=1});
