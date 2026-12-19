@@ -34,11 +34,38 @@ const statusList=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã h�
 let state=null,config=null,page='overview',filter='',dateFilter='',modal=null,menuOpen=false;
 let toastTimer;
 function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3200)}
+let cloudConfig=null;
+function cloudSession(){try{return JSON.parse(sessionStorage.getItem('spaflow-firebase-session')||'null')}catch{return null}}
+function saveCloudSession(value){sessionStorage.setItem('spaflow-firebase-session',JSON.stringify(value))}
+async function firebaseAuth(action,payload){
+ const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:'+action+'?key='+encodeURIComponent(cloudConfig.apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ const d=await r.json();
+ if(!r.ok)throw new Error(({EMAIL_NOT_FOUND:'Email hoặc mật khẩu chưa đúng.',INVALID_LOGIN_CREDENTIALS:'Email hoặc mật khẩu chưa đúng.',INVALID_PASSWORD:'Email hoặc mật khẩu chưa đúng.',EMAIL_EXISTS:'Email đã tồn tại.',WEAK_PASSWORD:'Mật khẩu cần ít nhất 6 ký tự.'})[d.error?.message]||'Không thể xác thực tài khoản. Vui lòng thử lại.');
+ return d;
+}
+async function cloudToken(){
+ let s=cloudSession();
+ if(!s)throw Object.assign(new Error('Vui lòng đăng nhập.'),{status:401});
+ if(Date.now()>s.expires-60000){
+  const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(cloudConfig.apiKey),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:s.refreshToken})});
+  const d=await r.json();
+  if(!r.ok){sessionStorage.removeItem('spaflow-firebase-session');throw Object.assign(new Error('Phiên đăng nhập hết hạn.'),{status:401})}
+  s={idToken:d.id_token,refreshToken:d.refresh_token,expires:Date.now()+Number(d.expires_in)*1000};saveCloudSession(s);
+ }
+ return s.idToken;
+}
 async function api(path,method='GET',data){
-  const r=await fetch('/api/'+path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
-  const result=await r.json();
-  if(!r.ok) throw Object.assign(new Error(result.error||'Có lỗi xảy ra.'),{status:r.status});
-  return result;
+ if(cloudConfig&&path==='login'){
+  const d=await firebaseAuth('signInWithPassword',{email:data.email,password:data.password,returnSecureToken:true});
+  saveCloudSession({idToken:d.idToken,refreshToken:d.refreshToken,expires:Date.now()+Number(d.expiresIn)*1000});return {ok:true};
+ }
+ if(cloudConfig&&path==='logout'){sessionStorage.removeItem('spaflow-firebase-session');return {ok:true}}
+ const headers=method==='GET'?{}:{'Content-Type':'application/json'};
+ if(cloudConfig&&path!=='config')headers.Authorization='Bearer '+await cloudToken();
+ const r=await fetch('/api/'+path,{method,headers,...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
+ const result=await r.json();
+ if(!r.ok)throw Object.assign(new Error(result.error||'Có lỗi xảy ra.'),{status:r.status});
+ return result;
 }
 async function refresh(){state=await api('state');render()}
 function dateOffset(date,offset){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)}
@@ -178,9 +205,25 @@ function notifications(){
  const rows=sortedBookings().filter(x=>x.status==='Chờ xác nhận'&&x.date>=state.today);
  dialog('Thông báo',`<div class="dialog-body">${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
 }
-function renderLogin(){
- $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Đăng nhập</h1><p>Truy cập không gian quản lý tiệm của bạn.</p><form id="login-form"><div class="fields">${field('Email','email','','email','required autocomplete="username"')}${field('Mật khẩu','password','','password','required autocomplete="current-password"')}</div><p class="form-error" role="alert"></p><button class="primary full" type="submit">Đăng nhập</button></form>${config?.demo?'<button class="secondary full demo-btn" data-action="demo">Mở không gian trải nghiệm</button>':''}</div></div>`;
- $('#login-form').onsubmit=async e=>{e.preventDefault();try{await api('login','POST',Object.fromEntries(new FormData(e.target)));await refresh()}catch(err){$('.form-error').textContent=err.message}};
+function renderLogin(message=''){
+ $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Đăng nhập</h1><p>Truy cập không gian quản lý tiệm của bạn.</p><form id="login-form"><div class="fields">${field('Email','email','','email','required autocomplete="username"')}${field('Mật khẩu','password','','password','required autocomplete="current-password"')}</div><p class="form-error" role="alert">${esc(message)}</p><button class="primary full" type="submit">Đăng nhập</button></form>${cloudConfig?'<button class="secondary full demo-btn" data-action="register">Tạo tài khoản</button>':config?.demo?'<button class="secondary full demo-btn" data-action="demo">Mở không gian trải nghiệm</button>':''}</div></div>`;
+ $('#login-form').onsubmit=async e=>{
+  e.preventDefault();const form=e.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;
+  try{await api('login','POST',Object.fromEntries(new FormData(form)));await refresh()}
+  catch(err){if(cloudConfig&&err.status===409){renderWorkspace();return}form.querySelector('.form-error').textContent=err.message;submit.disabled=false}
+ };
+}
+function renderRegister(){
+ $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Tạo tài khoản</h1><p>Đăng ký email để tạo không gian cho tiệm.</p><form id="register-form"><div class="fields">${field('Email','email','','email','required autocomplete="email"')}${field('Mật khẩu','password','','password','required minlength="6" autocomplete="new-password"')}</div><p class="form-error" role="alert"></p><button class="primary full" type="submit">Đăng ký</button></form><button class="secondary full demo-btn" data-action="login-screen">Quay lại đăng nhập</button></div></div>`;
+ $('#register-form').onsubmit=async e=>{
+  e.preventDefault();const form=e.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;
+  try{const b=Object.fromEntries(new FormData(form));const d=await firebaseAuth('signUp',{...b,returnSecureToken:true});await firebaseAuth('sendOobCode',{requestType:'VERIFY_EMAIL',idToken:d.idToken});renderLogin('Đã gửi thư xác minh. Hãy xác minh email rồi đăng nhập.')}
+  catch(err){form.querySelector('.form-error').textContent=err.message;submit.disabled=false}
+ };
+}
+function renderWorkspace(){
+ $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Tạo không gian tiệm</h1><p>Tài khoản của bạn chưa có không gian SpaFlow.</p><form id="workspace-form"><div class="fields">${field('Tên tiệm','name','','text','required maxlength="120"')}</div><p class="form-error" role="alert"></p><button class="primary full" type="submit">Tạo không gian</button></form><button class="secondary full demo-btn" data-action="logout">Đăng xuất</button></div></div>`;
+ $('#workspace-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await api('workspace','POST',Object.fromEntries(new FormData(f)));await refresh()}catch(err){f.querySelector('.form-error').textContent=err.message}};
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button,[data-action].scrim');if(!el)return;
@@ -189,6 +232,8 @@ document.addEventListener('click',async e=>{
  if(el.dataset.create){editForm(el.dataset.create);return}
  if(el.dataset.edit){editForm(el.dataset.edit,el.dataset.id);return}
  switch(el.dataset.action){
+ case 'register':renderRegister();break;
+ case 'login-screen':renderLogin();break;
  case 'close':closeModal();break;
  case 'delete':deletePrompt();break;
  case 'menu':menuOpen=!menuOpen;render();break;
@@ -217,8 +262,14 @@ window.addEventListener('hashchange',syncPage);
 async function init(){
  syncPage();
  try{
+  try{
+   const r=await fetch('/__/firebase/init.json');
+   if(r.ok){const d=await r.json();if(d.projectId==='tn-spa-bmt-667'&&d.apiKey)cloudConfig=d}
+  }catch{}
   config=await api('config');
   try{await refresh()}catch(e){
+   if(cloudConfig&&e.status===409){renderWorkspace();return}
+   if(cloudConfig&&e.status===403){renderLogin(e.message);return}
    if(e.status!==401)throw e;
    if(config.demo && sessionStorage.getItem('spa-logged-out')!=='yes'){await api('demo','POST');await refresh()}
    else renderLogin();

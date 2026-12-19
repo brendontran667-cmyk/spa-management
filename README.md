@@ -54,3 +54,35 @@ Sao lưu SQLite bằng cơ chế backup của SQLite hoặc dừng ứng dụng 
 - `public/` — giao diện, biểu tượng và hình minh họa.
 - `scripts/create-tenant.js` — tạo tiệm và quản trị viên.
 - `test/` — kiểm thử API và cách ly dữ liệu.
+
+## Firebase — triển khai SpaFlow
+
+SpaFlow dùng chung dự án Firebase `tn-spa-bmt-667` của Family Box, với Hosting site riêng
+`spaflow-tn-spa-bmt-667`, Cloud Function `spaflowApi` và codebase `spaflow`.
+Dữ liệu nằm trong `spaflowTenants` và `spaflowMembers` ở Firestore mặc định.
+API xác minh Firebase ID token và quyền thành viên. Trình duyệt không truy cập trực tiếp
+Firestore. Không triển khai hoặc thay đổi Firestore Rules, Auth hay Hosting mặc định của Family Box.
+
+Người dùng đăng ký email, xác minh thư rồi tạo không gian tiệm. Một tài khoản hiện có thể
+sở hữu một không gian SpaFlow. Tài khoản Firebase của Family Box có thể dùng cùng email,
+với quyền SpaFlow được cấp riêng khi tạo không gian.
+
+### Phát hành thủ công
+
+Cần quyền triển khai vào dự án Firebase hiện có và gói hỗ trợ Cloud Functions.
+Sau khi đăng nhập Firebase CLI, chạy trong thư mục dự án:
+
+```bash
+npx -y firebase-tools@latest hosting:sites:create spaflow-tn-spa-bmt-667 --project tn-spa-bmt-667
+npx -y firebase-tools@latest deploy --project tn-spa-bmt-667 --only functions:spaflow:spaflowApi,hosting
+```
+
+Chỉ chạy lệnh tạo site một lần. Khi site đã tồn tại trong dự án, bỏ qua bước tạo.
+Địa chỉ dự kiến là https://spaflow-tn-spa-bmt-667.web.app .
+Firebase Authentication cần bật phương thức email/mật khẩu trong dự án.
+
+### Lưu ý vận hành
+
+Chức năng hiện tải toàn bộ bản ghi của từng tiệm và tuần tự hóa các lần ghi bằng revision.
+Khi số lượng lịch lớn, cần phân trang, truy vấn theo ngày và tách các giao dịch theo tài nguyên.
+Sử dụng sao lưu Firestore và giới hạn ngân sách cho dự án trước khi tiếp nhận dữ liệu thật.
