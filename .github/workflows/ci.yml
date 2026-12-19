@@ -27,7 +27,7 @@ jobs:
           node-version: 22
       - name: Kiểm tra cấu hình triển khai
         env:
-          DEPLOY_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SA_KEY }}
+          DEPLOY_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 }}
         run: |
           if [ -z "$DEPLOY_CREDENTIALS" ]; then
             echo "::error::Thiếu secret tài khoản dịch vụ Firebase cho dự án TN SPA."
@@ -44,7 +44,7 @@ jobs:
           PYTHON
       - uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SA_KEY }}
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 }}
           project_id: tn-spa-bmt-667
       - uses: google-github-actions/setup-gcloud@v2
       - name: Giữ cấu hình mạng hiện tại
