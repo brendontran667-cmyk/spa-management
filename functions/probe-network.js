@@ -15,10 +15,12 @@ try{
   stage=url.includes('web.app')?'hosting-response':'direct-response';
   const r=await fetch(url,{headers:{'X-SpaFlow-Probe':secret,'X-Forwarded-For':spoof},signal:AbortSignal.timeout(20000)});
   if(!r.ok)throw Error('probe unavailable');
-  stage='forwarded-chain';
+  stage=url.includes('web.app')?'hosting-chain':'direct-chain';
   const chain=String((await r.json()).forwardedFor).split(',').map(x=>x.trim());
   const idx=chain.lastIndexOf(ip);
-  if(idx<0||chain.indexOf(ip)!==idx||chain.slice(idx+1).some(x=>spoof.split(',').map(s=>s.trim()).includes(x)))throw Error('unverified chain');
+  if(idx<0){stage+='-external-ip-missing-length-'+chain.length;throw Error('unverified chain');}
+  if(chain.indexOf(ip)!==idx){stage+='-duplicate';throw Error('unverified chain');}
+  if(chain.slice(idx+1).some(x=>spoof.split(',').map(s=>s.trim()).includes(x))){stage+='-spoof-after-client';throw Error('unverified chain');}
   const n=chain.length-1-idx;
   if(n<1||n>10)throw Error('invalid proxy count');
   candidates.push(n);
