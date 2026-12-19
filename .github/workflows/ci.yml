@@ -14,3 +14,49 @@ jobs:
       - run: git diff --exit-code
       - run: npm test
       - run: node --check public/app.js
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Kiểm tra cấu hình triển khai
+        env:
+          DEPLOY_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SA_KEY }}
+        run: |
+          if [ -z "$DEPLOY_CREDENTIALS" ]; then
+            echo "::error::Thiếu secret tài khoản dịch vụ Firebase cho dự án TN SPA."
+            exit 1
+          fi
+          python3 - <<'PYTHON'
+          import json, os, sys
+          try:
+              key = json.loads(os.environ['DEPLOY_CREDENTIALS'])
+              assert key.get('type') == 'service_account'
+              assert key.get('project_id') == 'tn-spa-bmt-667'
+          except Exception:
+              sys.exit('::error::Secret phải là JSON tài khoản dịch vụ của tn-spa-bmt-667.')
+          PYTHON
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SA_KEY }}
+          project_id: tn-spa-bmt-667
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Giữ cấu hình mạng hiện tại
+        run: |
+          proxies="$(gcloud functions describe spaflowApi --gen2 --region=asia-southeast1 --project=tn-spa-bmt-667 --format='value(serviceConfig.environmentVariables.SPAFLOW_TRUSTED_PROXY_IPS)')"
+          if [ -n "$proxies" ]; then
+            printf 'SPAFLOW_TRUSTED_PROXY_IPS=%s\n' "$proxies" > functions/.env.tn-spa-bmt-667
+          else
+            echo "::warning::Chưa có cấu hình proxy xác minh. Chấm công mạng sẽ từ chối cho tới khi cấu hình được xác minh."
+          fi
+      - name: Triển khai SpaFlow
+        run: |
+          npm ci --prefix functions
+          npm run build:release
+          npx --yes firebase-tools@14 deploy --project tn-spa-bmt-667 --only functions:spaflow:spaflowApi,hosting --non-interactive
