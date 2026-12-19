@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 240" fill="none">
+<defs>
+ <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#9bb49a"/><stop offset=".5" stop-color="#678a73"/><stop offset="1" stop-color="#416b58"/></linearGradient>
+ <linearGradient id="lightleaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c0cbb0"/><stop offset="1" stop-color="#749778"/></linearGradient>
+ <linearGradient id="stone" x1="0" y1="0" x2=".25" y2="1"><stop stop-color="#e5dfcb"/><stop offset=".45" stop-color="#c9c6ae"/><stop offset="1" stop-color="#a29f86"/></linearGradient>
+ <linearGradient id="darkstone" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#9ba796"/><stop offset="1" stop-color="#657a6b"/></linearGradient>
+ <radialGradient id="shadow"><stop stop-color="#526c54" stop-opacity=".25"/><stop offset="1" stop-color="#526c54" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="290" cy="219" rx="190" ry="18" fill="url(#shadow)"/>
+<g stroke="#789278" stroke-width="2" stroke-linecap="round">
+<path d="M366 217Q388 125 465 27M369 216Q369 137 397 62M362 215Q337 135 299 94"/>
+</g>
+<g fill="url(#leaf)" stroke="#68846a" stroke-width=".8">
+<path d="M424 91Q425 49 475 20Q472 67 424 91Z"/>
+<path d="M410 113Q380 80 397 39Q425 68 410 113Z"/>
+<path d="M409 125Q441 85 491 86Q471 122 409 125Z"/>
+<path d="M395 151Q366 115 373 78Q402 105 395 151Z"/>
+<path d="M391 158Q432 120 476 128Q453 158 391 158Z"/>
+<path d="M381 184Q405 153 453 162Q426 186 381 184Z"/>
+</g>
+<g fill="url(#lightleaf)" stroke="#8da187" stroke-width=".8">
+<path d="M373 122Q344 88 356 53Q381 83 373 122Z"/>
+<path d="M366 155Q333 124 337 92Q366 112 366 155Z"/>
+<path d="M345 158Q308 146 288 105Q329 113 345 158Z"/>
+<path d="M333 143Q309 113 315 78Q340 103 333 143Z"/>
+<path d="M355 181Q314 179 293 151Q333 150 355 181Z"/>
+</g>
+<g stroke="#d7dfc6" stroke-width="1" opacity=".65">
+<path d="M426 89L468 29M410 109L398 48M413 122L483 90M394 146L374 86M397 155L467 130M384 182L446 165M371 116L358 61M364 150L339 98M342 154L295 111M332 138L317 85M350 178L300 155"/>
+</g>
+<g>
+<path d="M136 209Q134 195 157 187Q210 169 295 184Q328 189 335 203Q338 215 308 220Q231 230 165 220Q140 217 136 209Z" fill="url(#darkstone)" stroke="#738373"/>
+<path d="M157 185Q150 171 170 158Q204 139 264 146Q298 149 310 165Q321 179 293 188Q234 204 178 195Q163 193 157 185Z" fill="url(#stone)" stroke="#aaa88e"/>
+<path d="M186 143Q179 132 195 119Q218 102 262 105Q291 106 297 120Q303 134 275 145Q239 158 207 154Q191 152 186 143Z" fill="url(#darkstone)" stroke="#788977"/>
+<path d="M216 105Q209 95 220 84Q236 69 262 70Q285 71 289 82Q294 95 270 105Q241 116 224 111Z" fill="url(#stone)" stroke="#aead96"/>
+<g stroke="#f4eedc" stroke-linecap="round" opacity=".4"><path d="M176 165Q218 149 266 153M225 88Q240 77 260 77M156 197Q199 182 243 185"/></g>
+</g>
+</svg>
