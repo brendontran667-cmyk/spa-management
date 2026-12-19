@@ -133,3 +133,27 @@ lại. Mã có thể bị sao chép nếu trình duyệt bị xâm nhập. IP c�
 đổi hoặc dùng chung qua CGNAT, và không xác minh được người đang cầm thiết bị.
 Nếu máy chủ chưa xác minh được IP qua proxy, chấm công qua mạng sẽ bị từ chối.
 Chủ tiệm cần thông báo cho nhân viên về việc lưu nhật ký và quản lý thời hạn lưu.
+
+## Cập nhật phiên bản và đồng bộ
+
+Chạy `npm run build:release` sau khi sửa mã và đưa các tệp được tạo vào Git.
+Firebase predeploy cũng tạo mã phiên bản từ nội dung. Phát hành cùng lúc
+Hosting và Function bằng lệnh triển khai ở trên. Mọi trang, kể cả liên kết đặt
+lịch, kiểm tra bản mới mỗi 5 giây và tự tải lại khi không có nội dung đang nhập.
+Phiên đang nhập hiển thị nhắc cập nhật để tránh mất dữ liệu.
+
+Trang quản lý nhận thay đổi dữ liệu qua kết nối chờ tối đa 20 giây và kết nối lại.
+Trang đặt lịch kiểm tra dịch vụ mỗi 10 giây. Khi mất mạng hoặc tab nền, dữ liệu
+được kiểm tra lại lúc quay lại. Kết nối chờ có phát sinh lượt đọc và lượt gọi
+Cloud Functions, cần theo dõi chi phí khi có nhiều tiệm.
+
+### Kiểm tra Wi-Fi
+
+Chủ tiệm mở Cài đặt → Wi-Fi chấm công khi đang ở mạng tiệm, lưu IP máy chủ
+nhận diện. Nếu dùng IPv6 và các máy trong cùng mạng có chung tiền tố /64, có thể
+bật tùy chọn IPv6 /64. Tiền tố này có thể bao phủ nhiều thiết bị hơn một tiệm.
+Nhân viên mở Chấm công của tôi → Đăng ký thiết bị, chờ chủ duyệt rồi chọn
+Kiểm tra mạng. IP động, VPN, mạng khách và IPv4/IPv6 khác nhau có thể làm kết quả
+không khớp. Nếu máy chủ chưa xác minh được IP, kiểm tra cấu hình ingress
+SPAFLOW_TRUSTED_PROXY_IPS trước khi sử dụng chấm công mạng. Không điền IP proxy
+phỏng đoán và không tắt kiểm tra mạng để xử lý lỗi.

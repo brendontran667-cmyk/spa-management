@@ -64,7 +64,7 @@ async function api(path,method='GET',data,tokenOverride){
  const headers=method==='GET'?{}:{'Content-Type':'application/json'};
  if(tokenOverride||unlockToken)headers['X-SpaFlow-Unlock']=tokenOverride||unlockToken;
  if(cloudConfig&&path!=='config')headers.Authorization='Bearer '+await cloudToken();
- const r=await fetch('/api/'+path,{method,headers,...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
+ const r=await fetch('/api/'+path,{method,headers,cache:'no-store',...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
  const result=await r.json();
  if(!r.ok)throw Object.assign(new Error(result.error||'Có lỗi xảy ra.'),{status:r.status});
  return result;
@@ -75,7 +75,7 @@ async function directApi(path,method='GET',data){
  const headers={Authorization:'Bearer '+await cloudToken()};
  if(unlockToken)headers['X-SpaFlow-Unlock']=unlockToken;
  if(method!=='GET')headers['Content-Type']='application/json';
- const r=await fetch(directOrigin+'/api/'+path,{method,headers,...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
+ const r=await fetch(directOrigin+'/api/'+path,{method,headers,cache:'no-store',...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
  const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||'Không thể kết nối chấm công.'),{status:r.status});return d;
 }
 async function refresh(){
@@ -290,6 +290,7 @@ function workforcePanel(){
  ${s.employmentType==='fulltime'?`<p>Thiết bị hiện tại · ${device?deviceStatus[device.status]:'Chưa đăng ký'}</p>
  ${!device?'<button class="primary" data-action="register-device">Đăng ký thiết bị</button>':device.status==='pending'?'<p>Vui lòng chờ chủ tiệm duyệt trong mục Chấm công.</p>':device.status==='revoked'?'<p>Thiết bị đã bị thu hồi. Vui lòng liên hệ chủ tiệm.</p>':`
  <p>${a?'Vào: '+esc(a.clockIn)+(a.clockOut?' · Ra: '+esc(a.clockOut):''):'Chưa chấm công hôm nay.'}</p>
+ ${`<button class="secondary" data-action="check-network">Kiểm tra mạng</button><p id="network-check-result" role="status"></p>`}
  ${a?.clockOut?'':`<button class="primary" data-work-action="clock" data-id="${a?'out':'in'}">${a?'Chấm ra':'Chấm vào'} qua Wi-Fi</button>`}`}`:'<p>Thu nhập được tính theo từng đơn hoàn thành.</p>'}</section>`;
 }
 function attendancePage(){
@@ -520,7 +521,8 @@ function settingsPage(){
  ${state.onlineEnabled?`<p><a href="${esc(url)}" target="_blank" rel="noopener">Mở trang đặt lịch của khách</a></p><button class="secondary" data-action="copy-link">Sao chép liên kết</button>`:''}</section>
  <section class="panel settings-panel"><h2>Wi-Fi chấm công</h2><p>Kết nối Wi-Fi tiệm rồi lưu IP công khai hiện tại. KTV đăng nhập và chọn Chấm công của tôi ở Hoạt động của tiệm.</p>
  <p>${state.networkConfigured?'Đã cấu hình IP mạng.':'Chưa cấu hình IP mạng.'}</p>
- <form id="network-form"><div class="fields">${field('IP công khai của tiệm','ip','','text','required maxlength="45"')}</div><p id="network-info" class="muted" role="status">Đang kiểm tra kết nối mạng…</p><p class="form-error" role="alert"></p><button class="primary" type="submit" disabled>Lưu mạng</button></form></section>
+ <form id="network-form"><div class="fields">${field('IP công khai của tiệm','ip','','text','required readonly maxlength="45"')}<label><input type="checkbox" name="ipv6Subnet" ${state.networkSubnet?'checked':''}> Cho phép các địa chỉ IPv6 trong cùng mạng /64</label><small>Chỉ bật khi tiệm dùng IPv6 và các thiết bị cùng mạng /64.</small>
+ ${state.networkConfigured?'<label><input type="checkbox" name="append" checked> Giữ mạng đã lưu và thêm IP hiện tại</label>':''}</div><p id="network-info" class="muted" role="status">Đang kiểm tra kết nối mạng…</p><p class="form-error" role="alert"></p><button class="primary" type="submit" disabled>Lưu mạng</button></form></section>
  <section class="panel settings-panel"><h2>Tài khoản nhân viên</h2><p>Nhân viên tạo tài khoản và xác minh email trước khi được thêm vào tiệm.</p>
  ${(state.members||[]).filter(m=>m.role==='staff').map(m=>`<div class="setting-row"><span>${esc(m.email)}</span><button class="danger-text" data-action="remove-member" data-id="${esc(m.uid)}">Gỡ quyền</button></div>`).join('')}
  ${cloudConfig?`<form id="invite-form"><div class="fields">${field('Email nhân viên','email','','email','required')}</div><p class="form-error" role="alert"></p><button class="primary" type="submit">Thêm nhân viên</button></form>`:'<p>Chế độ máy chủ cục bộ quản lý tài khoản bằng công cụ quản trị.</p>'}</section>`;
@@ -531,9 +533,9 @@ function bindSettings(){
   const info=$('#network-info'),btn=net.querySelector('[type=submit]');
   const observe=cloudConfig?directApi('workforce/network'):Promise.resolve({ready:true,ip:state.networkObserved});
   observe.then(d=>{if(!net.isConnected)return;if(!d.ready){info.textContent='Chưa xác minh được mạng. Vui lòng thử lại sau.';return}
-   net.elements.ip.value=d.ip||'';info.textContent='IP được máy chủ nhận diện. Hãy kiểm tra đang dùng mạng tiệm.';btn.disabled=false;
+   net.elements.ip.value=d.ip||'';net.elements.ipv6Subnet.disabled=!d.ip.includes(':');info.textContent='IP được máy chủ nhận diện. Hãy kiểm tra đang dùng mạng tiệm.';btn.disabled=false;
   }).catch(()=>{if(net.isConnected)info.textContent='Không kết nối được máy chủ chấm công. Tải lại trang để thử lại.'});
-  net.onsubmit=async e=>{e.preventDefault();try{await api('owner/network','POST',Object.fromEntries(new FormData(net)));await refresh();toast('Đã lưu mạng tiệm.')}catch(err){net.querySelector('.form-error').textContent=err.message}};
+  net.onsubmit=async e=>{e.preventDefault();try{await api('owner/network','POST',{ip:net.elements.ip.value,ipv6Subnet:net.elements.ipv6Subnet.checked&&!net.elements.ipv6Subnet.disabled,append:!!net.elements.append?.checked});await refresh();toast('Đã lưu mạng tiệm.')}catch(err){net.querySelector('.form-error').textContent=err.message}};
  }
  const form=$('#invite-form');if(!form)return;
  form.onsubmit=async e=>{e.preventDefault();try{await api('owner/members','POST',Object.fromEntries(new FormData(form)));await refresh();toast('Đã thêm nhân viên.')}catch(err){form.querySelector('.form-error').textContent=err.message}};
@@ -594,6 +596,12 @@ document.addEventListener('click',async e=>{
  }
  switch(el.dataset.action){
  case 'open-attendance':closeModal();await navTo('attendance');break;
+ case 'check-network':{
+  const out=$('#network-check-result');out.textContent='Đang kiểm tra…';
+  try{const n=await directApi('workforce/network-check');
+   out.textContent=!n.ready?'Máy chủ chưa xác minh được IP. Hãy báo chủ tiệm.':!n.configured?'Chủ tiệm chưa lưu mạng.':n.match?'Mạng đã khớp với mạng tiệm.':'IP '+n.ip+' chưa khớp mạng tiệm. Nhờ chủ tiệm kiểm tra cấu hình.';
+  }catch(err){out.textContent=err.message}break;
+ }
  case 'register-device':registerDeviceDialog();break;
  case 'my-clock':if(page!=='overview')await navTo('overview');if(menuOpen){menuOpen=false;render()}$('#my-clock')?.scrollIntoView({behavior:'smooth'});break;
  case 'new-order':orderDialog();break;
@@ -643,13 +651,20 @@ setInterval(()=>{
  if(today!==state.today){state.today=today;render()}
 },60000);
 let refreshing=false;
-async function syncVisible(){
- if(!state||document.hidden||modal||$('#overlay-root .overlay')||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)||refreshing)return;
- refreshing=true;try{await refresh()}catch{/* Keep current data until the next retry. */}finally{refreshing=false}
+function canSync(){return !!state&&!document.hidden&&!modal&&!$('#overlay-root .overlay')&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)}
+async function syncVisible(force=false){
+ if(!canSync()||refreshing)return;
+ refreshing=true;
+ try{
+  const revision=state.syncRevision;
+  const sync=await api('sync?wait='+(force?'0':'1')+'&since='+encodeURIComponent(revision??0));
+  if(canSync()&&(force||sync.revision!==state.syncRevision))await refresh();
+ }catch{/* Retry on the next connection. */}finally{refreshing=false}
 }
-setInterval(syncVisible,30000);
-document.addEventListener('visibilitychange',syncVisible);
-window.addEventListener('focus',syncVisible);
+setInterval(()=>syncVisible(),1500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncVisible(true)});
+window.addEventListener('focus',()=>syncVisible(true));
+window.addEventListener('online',()=>syncVisible(true));
 function syncPage(){
  const raw=location.hash.slice(1),p=ownerSections.includes(raw)?raw:'overview';
  if(!state){page='overview';return}

@@ -73,9 +73,53 @@ export function networkHash(ip){
  if(!isIP(ip))fail(400,'IP công khai không hợp lệ.');
  return createHash('sha256').update(ip.toLowerCase()).digest('hex');
 }
+export function normalizeIp(ip){
+ if(typeof ip!=='string'||!isIP(ip))return '';
+ if(isIP(ip)===4)return ip;
+ const hex=new URL('http://['+ip+']/').hostname.slice(1,-1).toLowerCase();
+ const mapped=/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(hex);
+ if(mapped){const a=parseInt(mapped[1],16),b=parseInt(mapped[2],16);return [a>>8,a&255,b>>8,b&255].join('.')}
+ return hex;
+}
+function subnet64(ip){
+ const normalized=normalizeIp(ip);
+ if(isIP(normalized)!==6)return '';
+ const [left,right]=normalized.split('::'),a=left?left.split(':'):[],b=right?right.split(':'):[];
+ const groups=right===undefined?a:[...a,...Array(8-a.length-b.length).fill('0'),...b];
+ return groups.slice(0,4).map(x=>x.padStart(4,'0')).join(':')+'::/64';
+}
+const digestNetwork=value=>createHash('sha256').update(value).digest('hex');
+export function makeNetwork(ip,ipv6Subnet=false){
+ const normalized=normalizeIp(ip);
+ if(!normalized)fail(400,'IP công khai không hợp lệ.');
+ const prefix=ipv6Subnet?subnet64(normalized):'';
+ return {ipHash:networkHash(normalized),...(prefix?{subnetHash:digestNetwork('v6:'+prefix)}:{})};
+}
+export function addNetwork(existing,ip,ipv6Subnet=false,append=false){
+ const next=makeNetwork(ip,ipv6Subnet);
+ if(!append||!existing?.ipHash)return next;
+ const exact=[...new Set([existing.ipHash,...(existing.extraIpHashes||[]),next.ipHash])];
+ const subnets=[...new Set([existing.subnetHash,...(existing.extraSubnetHashes||[]),next.subnetHash].filter(Boolean))];
+ if(exact.length>8||subnets.length>8)fail(400,'Chỉ lưu tối đa 8 mạng chấm công.');
+ return {ipHash:exact[0],extraIpHashes:exact.slice(1),...(subnets.length?{subnetHash:subnets[0],extraSubnetHashes:subnets.slice(1)}:{})};
+}
+export function networkMatches(ip,network){
+ const normalized=normalizeIp(ip);
+ if(!normalized||!network?.ipHash)return false;
+ const exact=[network.ipHash,...(network.extraIpHashes||[])];
+ if(exact.includes(networkHash(normalized))||exact.includes(networkHash(ip)))return true;
+ const prefix=subnet64(normalized);
+ return !!(prefix&&[network.subnetHash,...(network.extraSubnetHashes||[])].includes(digestNetwork('v6:'+prefix)));
+}
+export function networkStatus(ip,network){
+ if(!normalizeIp(ip))return {ready:false,configured:!!network?.ipHash,match:false};
+ return {ready:true,configured:!!network?.ipHash,match:networkMatches(ip,network),ip:normalizeIp(ip)};
+}
 export function attendanceAction({staff,records,date,time,ip,network,action}){
  if(staff?.employmentType!=='fulltime')fail(403,'Chỉ KTV toàn thời gian chấm công qua mạng tiệm.');
- if(!network?.ipHash||!ip||networkHash(ip)!==network.ipHash)fail(403,'Vui lòng kết nối mạng Wi-Fi đã đăng ký tại tiệm.');
+ if(!ip)fail(503,'Máy chủ chưa xác minh được IP mạng. Vui lòng báo chủ tiệm.');
+ if(!network?.ipHash)fail(403,'Chủ tiệm chưa cấu hình mạng chấm công.');
+ if(!networkMatches(ip,network))fail(403,'IP hiện tại chưa khớp mạng tiệm. Vui lòng nhờ chủ tiệm kiểm tra Cài đặt → Wi-Fi chấm công.');
  const id='attendance_'+staff.id+'_'+date;
  const old=records.find(x=>x.id===id);
  if(action==='in'){

@@ -1,3 +1,4 @@
+import { releaseVersion } from './release.js';
 import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './devices.js';
 import { deletionSections, deletionPlan, statusCorrection, directIp, manualAttendance } from './maintenance.js';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -6,7 +7,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './access.js';
-import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, trustedClientIp, networkHash } from './workforce.js';
+import { businessKinds, staffFields, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, trustedClientIp, networkHash, makeNetwork, addNetwork, networkStatus } from './workforce.js';
 import { validBirthDate } from './birth-date.js';
 import { prepareOrder, nextOrderStatus } from './orders.js';
 
@@ -64,6 +65,24 @@ function unpack(snap){
   for(const doc of snap.docs){const d=doc.data();if(kinds.includes(d.kind)) all[d.kind].push({id:doc.id,...d.data});}
   return all;
 }
+function waitForRevision(ref,since,res){
+  return new Promise((resolve,reject)=>{
+    let unsubscribe=()=>{},done=false;
+    const finish=(value,error)=>{
+      if(done)return;done=true;clearTimeout(timer);unsubscribe();res.off('close',closed);
+      if(error)reject(error);else resolve(value);
+    };
+    const closed=()=>finish(null);
+    const timer=setTimeout(()=>finish(since),20000);
+    res.once('close',closed);
+    unsubscribe=ref.onSnapshot(s=>{
+      if(!s.exists){finish(null);return}
+      const revision=s.data().revision||0;
+      if(revision!==since)finish(revision);
+    },e=>finish(null,e));
+    if(done)unsubscribe();
+  });
+}
 const securityRef=tenant=>db.collection('spaflowTenantSecurity').doc(tenant);
 const unlockRef=token=>db.collection('spaflowUnlocks').doc(hashToken(token));
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -88,7 +107,7 @@ async function publicRate(req,tenant){
 }
 export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},async(req,res)=>{
   res.set('Cache-Control','no-store');
-  const corsPath=['/api/workforce/network','/api/workforce/clock','/api/workforce/device'].includes(req.path);
+  const corsPath=['/api/workforce/network','/api/workforce/clock','/api/workforce/device','/api/workforce/network-check'].includes(req.path);
   if(corsPath){
     const origin=req.get('origin');
     if(origin&&origin!=='https://spaflow-tn-spa-bmt-667.web.app')return res.status(403).json({error:'Nguồn yêu cầu không hợp lệ.'});
@@ -103,6 +122,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(!secret||hashToken(req.get('x-spaflow-probe')||'')!==hashToken(secret))fail(404,'Không tìm thấy chức năng.');
       return res.json({forwardedFor:req.get('x-forwarded-for')||''});
     }
+    if(path==='/api/version'&&req.method==='GET')return res.json({version:releaseVersion});
     if(path==='/api/config'&&req.method==='GET')return res.json({demo:false,today:today(),firebase:true});
     const publicShop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
     if(publicShop&&req.method==='GET'){
@@ -148,11 +168,18 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     const m=await member.get();
     if(!m.exists)fail(409,'Tài khoản chưa có không gian tiệm.');
     const {tenant,role}=m.data(),t=tenantRef(tenant),records=t.collection('records'),security=securityRef(tenant);
+    if(path==='/api/sync'&&req.method==='GET'){
+      const since=Number(req.query.since);
+      const revision=req.query.wait==='1'&&Number.isSafeInteger(since)&&since>=0
+        ?await waitForRevision(t,since,res):((await t.get()).data()?.revision||0);
+      if(revision===null){if(res.destroyed)return;fail(404,'Không tìm thấy tiệm.')}
+      return res.json({revision});
+    }
     if(path==='/api/state'&&req.method==='GET'){
       const [ts,rs,ss]=await Promise.all([t.get(),records.get(),security.get()]);
       if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
       const all=unpack(rs);
-      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
+      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
     }
     if(path==='/api/pin/set'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');
@@ -199,10 +226,15 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(section==='staff')return res.json({staff:all.staff.map(x=>({...x,earnings:totals(all)[x.id]}))});
       if(section==='settings'){
         const members=await db.collection('spaflowMembers').where('tenant','==',tenant).get();
-        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkProxyReady:!!trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),networkObserved:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
+        return res.json({networkConfigured:!!ts.data().network?.ipHash,networkSubnet:!!ts.data().network?.subnetHash,networkProxyReady:!!trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),networkObserved:trustedClientIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS,true),onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
       }
       if(section==='revenue')return res.json({bookings:all.bookings});
       return res.json({[section]:all[section]});
+    }
+    if(path==='/api/workforce/network-check'&&req.method==='GET'){
+      const ts=await t.get();
+      if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
+      return res.json(networkStatus(directIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS),ts.data().network));
     }
     if(path==='/api/workforce/network'&&req.method==='GET'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.');
@@ -246,7 +278,11 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     if(path==='/api/owner/network'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
       await requireUnlock(req,user,tenant,'settings');
-      await t.update({network:{ipHash:networkHash(str(req.body?.ip,'IP công khai',45))}});
+      const ip=str(req.body?.ip,'IP công khai',45);
+      await db.runTransaction(async tx=>{
+        const ts=await tx.get(t);if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
+        tx.update(t,{network:addNetwork(ts.data().network,ip,req.body?.ipv6Subnet===true,req.body?.append===true),revision:FieldValue.increment(1)});
+      });
       return res.json({ok:true});
     }
     if(['/api/workforce/device','/api/workforce/clock','/api/owner/devices'].includes(path)&&req.method==='POST'){
@@ -290,7 +326,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
       await requireUnlock(req,user,tenant,'settings');
       if(typeof req.body?.enabled!=='boolean')fail(400,'Dữ liệu không hợp lệ.');
-      await t.update({onlineEnabled:req.body.enabled});
+      await t.update({onlineEnabled:req.body.enabled,revision:FieldValue.increment(1)});
       return res.json({ok:true});
     }
     if(path==='/api/owner/members'&&req.method==='POST'){
@@ -305,6 +341,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         const existing=await tx.get(ref);
         if(existing.exists)fail(409,'Tài khoản đã thuộc một tiệm.');
         tx.create(ref,{tenant,role:'staff',uid:staff.uid,email:staff.email});
+        tx.update(t,{revision:FieldValue.increment(1)});
       });
       return res.status(201).json({ok:true});
     }
@@ -317,6 +354,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
         const s=await tx.get(ref);
         if(!s.exists||s.data().tenant!==tenant||s.data().role!=='staff')fail(404,'Không tìm thấy nhân viên.');
         tx.delete(ref);
+        tx.update(t,{revision:FieldValue.increment(1)});
       });
       return res.json({ok:true});
     }

@@ -3,11 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test test/*.test.js",
-    "tenant:create": "node scripts/create-tenant.js"
+    "tenant:create": "node scripts/create-tenant.js",
+    "build:release": "node scripts/build-release.js"
   }
 }

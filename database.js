@@ -30,6 +30,15 @@ export function openDatabase(path = process.env.DATABASE_PATH || './data/spa.sql
     CREATE TABLE IF NOT EXISTS tenant_network(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), ip_hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tenant_options(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), online_enabled INTEGER NOT NULL DEFAULT 0);
   `);
+  db.exec('CREATE TABLE IF NOT EXISTS tenant_revisions(tenant_id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0)');
+  for(const [table,column] of [['records','tenant_id'],['tenant_network','tenant_id'],['tenant_options','tenant_id'],['tenant_security','tenant_id'],['users','tenant_id']]){
+    for(const operation of ['INSERT','UPDATE','DELETE']){
+      const row=operation==='DELETE'?'OLD':'NEW';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS sync_${table}_${operation} AFTER ${operation} ON ${table}
+       BEGIN INSERT INTO tenant_revisions(tenant_id,revision) VALUES(${row}.${column},1)
+       ON CONFLICT(tenant_id) DO UPDATE SET revision=revision+1; END`);
+    }
+  }
   return db;
 }
 export function createTenant(db, { name, email, password, adminName }) {

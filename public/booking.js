@@ -1,5 +1,26 @@
 const shop=new URLSearchParams(location.search).get('shop')||'';
 const form=document.querySelector('#public-booking'),intro=document.querySelector('#booking-intro'),message=document.querySelector('#booking-message');
+let serviceSignature='';
+function updateServices(services){
+ const signature=JSON.stringify(services);
+ if(signature===serviceSignature)return;
+ serviceSignature=signature;
+ const selected=form.elements.serviceId.value;
+ form.elements.serviceId.replaceChildren();
+ for(const s of services){const o=document.createElement('option');o.value=s.id;o.textContent=s.name+' · '+new Intl.NumberFormat('vi-VN').format(s.price)+' ₫';form.elements.serviceId.append(o)}
+ if(services.some(s=>s.id===selected))form.elements.serviceId.value=selected;
+ form.querySelector('[type=submit]').disabled=!services.length;
+}
+async function syncBooking(){
+ if(document.hidden||!/^[a-f0-9-]{36}$/.test(shop))return;
+ try{
+  const r=await fetch('/api/public/shops/'+shop,{cache:'no-store'}),d=await r.json();
+  if(!r.ok){form.hidden=true;intro.textContent=d.error||'Tiệm chưa mở đặt lịch.';return}
+  document.querySelector('#shop-name').textContent='Đặt lịch · '+d.name;
+  updateServices(d.services);
+  if(!d.services.length){form.hidden=true;intro.textContent='Tiệm chưa mở dịch vụ đặt online.'}
+ }catch{/* Retry after reconnecting. */}
+}
 async function init(){
  try{
   if(!/^[a-f0-9-]{36}$/.test(shop))throw new Error('Liên kết đặt lịch không hợp lệ.');
@@ -7,7 +28,7 @@ async function init(){
   if(!r.ok)throw new Error(d.error||'Tiệm chưa mở đặt lịch.');
   document.querySelector('#shop-name').textContent='Đặt lịch · '+d.name;
   intro.textContent='Gửi yêu cầu để tiệm xác nhận lịch hẹn của bạn.';
-  for(const s of d.services){const o=document.createElement('option');o.value=s.id;o.textContent=s.name+' · '+new Intl.NumberFormat('vi-VN').format(s.price)+' ₫';form.elements.serviceId.append(o)}
+  updateServices(d.services);
   if(!d.services.length){intro.textContent='Tiệm chưa mở dịch vụ đặt online.';return}
   form.elements.date.min=d.today;form.elements.date.value=d.today;form.elements.time.value='09:00';form.hidden=false;
  }catch(e){intro.textContent=e.message}
@@ -22,3 +43,8 @@ form.onsubmit=async e=>{
  }catch(err){message.textContent=err.message;btn.disabled=false}
 };
 init();
+
+setInterval(syncBooking,10000);
+window.addEventListener('focus',syncBooking);
+window.addEventListener('online',syncBooking);
+document.addEventListener('visibilitychange',syncBooking);

@@ -3,7 +3,7 @@ import { deletionSections, deletionPlan, statusCorrection, manualAttendance } fr
 import { randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
 import { prepareOrder, nextOrderStatus } from './functions/orders.js';
-import { businessKinds, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash } from './functions/workforce.js';
+import { businessKinds, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash, makeNetwork, addNetwork, networkStatus } from './functions/workforce.js';
 import { validBirthDate } from './functions/birth-date.js';
 
 export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
@@ -30,7 +30,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   }
   if(!user)return false;
   const tenant=user.tenant_id;
-  const network=()=>{const n=db.prepare('SELECT ip_hash FROM tenant_network WHERE tenant_id=?').get(tenant);return n?{ipHash:n.ip_hash}:null};
+  const network=()=>{const n=db.prepare('SELECT ip_hash FROM tenant_network WHERE tenant_id=?').get(tenant);if(!n)return null;try{return JSON.parse(n.ip_hash)}catch{return {ipHash:n.ip_hash}}};
   const security=()=>db.prepare('SELECT * FROM tenant_security WHERE tenant_id=?').get(tenant);
   const requireOwner=()=>{if(user.role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.')};
   const unlock=section=>{
@@ -40,8 +40,17 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     const u=db.prepare('SELECT user_id AS uid,tenant_id AS tenant,section,version,expires FROM unlocks WHERE token_hash=?').get(hashToken(token));
     if(!validUnlock(u,user.id,tenant,section,security()?.version))fail(423,'Phiên mở khóa đã hết hạn.');
   };
+  const revision=()=>db.prepare('SELECT revision FROM tenant_revisions WHERE tenant_id=?').get(tenant)?.revision||0;
+  if(path==='/api/sync'&&req.method==='GET'){
+    const since=Number(url.searchParams.get('since'));
+    if(url.searchParams.get('wait')==='1'&&Number.isSafeInteger(since)&&since>=0){
+      const deadline=Date.now()+20000;
+      while(!res.destroyed&&revision()===since&&Date.now()<deadline)await new Promise(r=>setTimeout(r,500));
+    }
+    if(!res.destroyed)json(res,200,{revision:revision()});return true;
+  }
   if(path==='/api/state'&&req.method==='GET'){
-    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),deviceAlerts:user.role==='admin'?deviceAlerts(allFor(tenant)):null,workforce:{...selfProjection(allFor(tenant),user.email,localDate()),...deviceSelf(allFor(tenant),{uid:user.id,email:user.email})}});return true;
+    json(res,200,{user,syncRevision:revision(),today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),deviceAlerts:user.role==='admin'?deviceAlerts(allFor(tenant)):null,workforce:{...selfProjection(allFor(tenant),user.email,localDate()),...deviceSelf(allFor(tenant),{uid:user.id,email:user.email})}});return true;
   }
   if(path==='/api/pin/set'&&req.method==='POST'){
     requireOwner();const b=await body(req);
@@ -81,7 +90,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     if(section==='staff'){const sum=totals(all);json(res,200,{staff:all.staff.map(s=>({...s,earnings:sum[s.id]}))});return true;}
     if(section==='settings'){
       const members=db.prepare('SELECT id AS uid,role,email FROM users WHERE tenant_id=?').all(tenant);
-      json(res,200,{onlineEnabled:enabled(tenant),networkConfigured:!!network(),networkProxyReady:true,networkObserved:(req.socket.remoteAddress||'').replace(/^::ffff:/,''),members});return true;
+      json(res,200,{onlineEnabled:enabled(tenant),networkConfigured:!!network(),networkSubnet:!!network()?.subnetHash,networkProxyReady:true,networkObserved:(req.socket.remoteAddress||'').replace(/^::ffff:/,''),members});return true;
     }
     json(res,200,{[section==='revenue'?'bookings':section]:list(tenant,section==='revenue'?'bookings':section)});return true;
   }
@@ -110,9 +119,12 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     });
     json(res,200,{ok:true});return true;
   }
+  if(path==='/api/workforce/network-check'&&req.method==='GET'){
+    json(res,200,networkStatus((req.socket.remoteAddress||'').replace(/^::ffff:/,''),network()));return true;
+  }
   if(path==='/api/owner/network'&&req.method==='POST'){
     unlock('settings');const b=await body(req);
-    db.prepare('INSERT INTO tenant_network VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET ip_hash=excluded.ip_hash').run(tenant,networkHash(str(b.ip,'IP công khai',45)));
+    db.prepare('INSERT INTO tenant_network VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET ip_hash=excluded.ip_hash').run(tenant,JSON.stringify(addNetwork(network(),str(b.ip,'IP công khai',45),b.ipv6Subnet===true,b.append===true)));
     json(res,200,{ok:true});return true;
   }
   if(['/api/workforce/device','/api/workforce/clock','/api/owner/devices'].includes(path)&&req.method==='POST'){

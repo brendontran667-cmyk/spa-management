@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { linkedStaff, networkHash, attendanceAction } from './workforce.js';
+import { linkedStaff, networkStatus, attendanceAction } from './workforce.js';
 const fail=(httpCode,message)=>{throw Object.assign(new Error(message),{httpCode})};
 export const deviceKinds=['devices','deviceEvents'];
 export function deviceId(uid,token){
@@ -29,7 +29,12 @@ export function deviceClockCheck(all,body,ctx){
  const d=all.devices.find(x=>x.id===id&&x.uid===ctx.uid&&x.staffId===staff?.id);
  let error='';
  if(!d||d.status!=='approved')error='Thiết bị chưa được chủ tiệm duyệt.';
- else if(!ctx.ip||!ctx.network?.ipHash||networkHash(ctx.ip)!==ctx.network.ipHash)error='Vui lòng kết nối mạng Wi-Fi đã đăng ký tại tiệm.';
+ else {
+  const net=networkStatus(ctx.ip,ctx.network);
+  if(!net.ready)error='Máy chủ chưa xác minh được IP mạng. Vui lòng báo chủ tiệm.';
+  else if(!net.configured)error='Chủ tiệm chưa cấu hình mạng chấm công.';
+  else if(!net.match)error='IP hiện tại chưa khớp mạng tiệm. Hãy nhờ chủ tiệm kiểm tra cấu hình Wi-Fi.';
+ }
  return {error,event:{id:randomUUID(),deviceId:id,staffId:staff?.id||'',uid:ctx.uid,type:error?'denied':'clock-'+(body.action==='out'?'out':'in'),ip:ctx.ip||'',at:ctx.now}};
 }
 export function deviceSelf(all,ctx){

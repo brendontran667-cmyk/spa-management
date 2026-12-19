@@ -86,7 +86,7 @@ function validate(tenant,kind,b,recordId) {
   const old=recordId?list(tenant,'bookings').find(x=>x.id===recordId):null;
   return {customerId,serviceId,staffId,date,time,status,price:old?.serviceId===serviceId?old.price:service.price,notes:str(b.notes,'ghi chú',1000,false),source:old?.source||'direct'};
 }
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
+const types={'.json':'application/json; charset=utf-8','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 export const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Frame-Options','DENY');
@@ -129,7 +129,7 @@ export const server=http.createServer(async(req,res)=>{
     if(!['GET','HEAD'].includes(req.method)) fail(405,'Phương thức không hợp lệ.');
     const file=resolve(publicDir,'.'+decodeURIComponent(path==='/'?'/index.html':path));
     if(!file.startsWith(publicDir+'/') || !existsSync(file) || !types[extname(file)]) fail(404,'Không tìm thấy trang.');
-    res.writeHead(200,{'Content-Type':types[extname(file)]});
+    res.writeHead(200,{'Content-Type':types[extname(file)],'Cache-Control':'no-cache, must-revalidate'});
     res.end(req.method==='HEAD'?'':readFileSync(file));
   } catch(e) {
     if(e.httpCode&&!e.code)e.code=e.httpCode;

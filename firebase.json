@@ -9,6 +9,9 @@
         ".git",
         "firebase-debug.log",
         "firebase-debug.*.log"
+      ],
+      "predeploy": [
+        "node \"$PROJECT_DIR/scripts/build-release.js\""
       ]
     }
   ],
@@ -59,6 +62,9 @@
           }
         ]
       }
+    ],
+    "predeploy": [
+      "node \"$PROJECT_DIR/scripts/build-release.js\""
     ]
   }
 }
