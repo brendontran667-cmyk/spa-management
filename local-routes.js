@@ -1,3 +1,4 @@
+import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './functions/devices.js';
 import { deletionSections, deletionPlan, statusCorrection, manualAttendance } from './functions/maintenance.js';
 import { randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
@@ -7,7 +8,7 @@ import { validBirthDate } from './functions/birth-date.js';
 
 export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-  const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings',...businessKinds].map(k=>[k,list(tenant,k)]));
+  const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings',...businessKinds,...deviceKinds].map(k=>[k,list(tenant,k)]));
   const enabled=tenant=>!!db.prepare('SELECT online_enabled FROM tenant_options WHERE tenant_id=?').get(tenant)?.online_enabled;
   const insert=(tenant,kind,record)=>{
     const {id,...data}=record;
@@ -40,7 +41,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     if(!validUnlock(u,user.id,tenant,section,security()?.version))fail(423,'Phiên mở khóa đã hết hạn.');
   };
   if(path==='/api/state'&&req.method==='GET'){
-    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),workforce:selfProjection(allFor(tenant),user.email,localDate())});return true;
+    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),deviceAlerts:user.role==='admin'?deviceAlerts(allFor(tenant)):null,workforce:{...selfProjection(allFor(tenant),user.email,localDate()),...deviceSelf(allFor(tenant),{uid:user.id,email:user.email})}});return true;
   }
   if(path==='/api/pin/set'&&req.method==='POST'){
     requireOwner();const b=await body(req);
@@ -75,7 +76,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   if(path==='/api/owner/state'&&req.method==='GET'){
     const section=url.searchParams.get('section');unlock(section);
     const all=allFor(tenant);
-    if(section==='attendance'){json(res,200,{attendance:all.attendance,staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});return true;}
+    if(section==='attendance'){json(res,200,{attendance:all.attendance,devices:all.devices.map(({uid,...d})=>d),deviceEvents:[...all.deviceEvents].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,200),staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});return true;}
     if(section==='payroll'){json(res,200,{earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});return true;}
     if(section==='staff'){const sum=totals(all);json(res,200,{staff:all.staff.map(s=>({...s,earnings:sum[s.id]}))});return true;}
     if(section==='settings'){
@@ -114,10 +115,26 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     db.prepare('INSERT INTO tenant_network VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET ip_hash=excluded.ip_hash').run(tenant,networkHash(str(b.ip,'IP công khai',45)));
     json(res,200,{ok:true});return true;
   }
+  if(['/api/workforce/device','/api/workforce/clock','/api/owner/devices'].includes(path)&&req.method==='POST'){
+    const owner=path==='/api/owner/devices';
+    if(owner)unlock('attendance');
+    const b=await body(req);
+    const outcome=transact(()=>{
+      const ctx={uid:user.id,email:user.email,today:localDate(),time:vnTime(),now:new Date().toISOString(),ip:(req.socket.remoteAddress||'').replace(/^::ffff:/,''),network:network()};
+      const all=allFor(tenant),plan=owner?deviceDecision(all,b,ctx):path.endsWith('/device')?deviceRegistration(all,ctx,b):deviceClock(all,b,ctx);
+      for(const [kind,row] of plan.writes){
+        const {id,...data}=row;
+        if(list(tenant,kind).some(x=>x.id===id))update(tenant,kind,id,data);else insert(tenant,kind,row);
+      }
+      return plan;
+    });
+    if(outcome.error)fail(outcome.httpCode||403,outcome.error);
+    json(res,200,outcome.result);return true;
+  }
   const work=path.match(/^\/api\/(owner\/workforce|workforce)\/(clock|payroll|payment|reconcile)$/);
   if(work&&req.method==='POST'){
     const [,area,action]=work;
-    if(action==='clock'){if(area!=='workforce')fail(404,'Không tìm thấy chức năng.');}
+    if(action==='clock'){fail(400,'Vui lòng đăng ký thiết bị trước khi chấm công.');}
     else {if(area!=='owner/workforce')fail(403,'Không có quyền.');unlock('payroll');}
     const b=await body(req);
     const result=transact(()=>{

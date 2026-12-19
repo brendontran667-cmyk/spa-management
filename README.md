@@ -117,3 +117,19 @@ Thông báo chỉ hiển thị trong ứng dụng. Hệ thống chưa tự gửi
 Trình duyệt không cung cấp tên Wi-Fi đáng tin cậy. SpaFlow đối chiếu IP công khai của mạng tiệm ở máy chủ. Chế độ Firebase chỉ bật khi xác minh được địa chỉ proxy tin cậy qua Hosting và các endpoint trực tiếp. Quy trình triển khai thử hai chuỗi chuyển tiếp giả và đối chiếu IP công khai của runner. Nếu không xác minh được, chấm công mạng bị khóa. Khi được xác minh, chủ tiệm kết nối Wi-Fi tiệm và lưu IP trong Cài đặt. IP thay đổi cần cập nhật lại. Mạng dùng chung, VPN hoặc chuyển tiếp qua máy trong tiệm có thể làm giảm độ tin cậy của phương pháp này. Môi trường yêu cầu kiểm soát cao cần thiết bị chấm công tại chỗ.
 
 Kiểm tra Firestore chỉ đọc bằng `node functions/audit-firestore.js` với Application Default Credentials có quyền đọc dự án. Kết quả chỉ gồm số lượng tổng hợp.
+
+## Thiết bị chấm công
+
+KTV toàn thời gian liên kết email tài khoản trong hồ sơ Nhân sự, đăng nhập và mở
+Hoạt động của tiệm → Chấm công của tôi → Đăng ký thiết bị. Chủ tiệm mở
+Chấm công bằng PIN để duyệt hoặc thu hồi. Sau khi duyệt, KTV cần kết nối mạng
+tiệm đã cấu hình IP công khai để chấm vào và ra. Biểu tượng thông báo của chủ tiệm
+hiển thị số thiết bị chờ duyệt và số lần bị từ chối trong 24 giờ qua.
+
+Nhật ký lưu thời gian máy chủ, tài khoản, mã thiết bị và IP đã xác minh nếu có.
+Mục Chấm công hiển thị 200 sự kiện gần nhất. Mã ngẫu nhiên được lưu trong trình
+duyệt và chỉ lưu hàm băm trên máy chủ. Xóa dữ liệu trình duyệt sẽ cần đăng ký
+lại. Mã có thể bị sao chép nếu trình duyệt bị xâm nhập. IP công khai có thể thay
+đổi hoặc dùng chung qua CGNAT, và không xác minh được người đang cầm thiết bị.
+Nếu máy chủ chưa xác minh được IP qua proxy, chấm công qua mạng sẽ bị từ chối.
+Chủ tiệm cần thông báo cho nhân viên về việc lưu nhật ký và quản lý thời hạn lưu.

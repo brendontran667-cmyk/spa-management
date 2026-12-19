@@ -122,7 +122,7 @@ function shell(content){
  </div></aside>
  <div class="main-area">
  <header class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Mở menu">${icon('menu')}</button><span class="crumb-root">Không gian làm việc</span>${icon('chevron',15)}<strong>${title}</strong></div>
- <div class="top-actions">${unlockedSection&&unlockedSection!=='settings'?`<button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button>`:''}<button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${(pendingCount()||birthdayReminders().length)?'<i></i>':''}</button></div></header>
+ <div class="top-actions">${unlockedSection&&unlockedSection!=='settings'?`<button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button>`:''}<button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${(pendingCount()||birthdayReminders().length||state.deviceAlerts?.pending||state.deviceAlerts?.denied)?'<i></i>':''}</button></div></header>
  <main class="main-content">${content}</main>
  <nav class="mobile-bottom" aria-label="Điều hướng nhanh"><button data-nav="overview">${icon('grid')}<span>Hoạt động</span></button>
  ${state.user.role==='admin'?'<button data-nav="bookings">'+icon('calendar')+'<span>Lịch</span></button>':''}
@@ -261,16 +261,50 @@ function orderStatusSelect(b){
  if(!next.length)return badge(b.status);
  return `<select class="status-select" aria-label="Đổi trạng thái đơn" data-order-change="${esc(b.id)}" data-current="${esc(b.status)}">${[b.status,...next].map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>`;
 }
+function deviceStorageKey(){return 'spaflow-device-'+state.user.tenant_id+'-'+state.user.id}
+function currentDevice(){try{return JSON.parse(localStorage.getItem(deviceStorageKey())||'null')}catch{return null}}
+function newDeviceToken(){
+ const bytes=crypto.getRandomValues(new Uint8Array(32));
+ return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+const deviceStatus={pending:'Chờ duyệt',approved:'Đã duyệt',revoked:'Đã thu hồi'};
+function registerDeviceDialog(){
+ const saved=currentDevice();
+ dialog('Đăng ký thiết bị',`<form id="device-form" class="dialog-body"><p>Chủ tiệm sẽ duyệt thiết bị này trước khi bạn chấm công. Mã được lưu trong trình duyệt hiện tại.</p>
+ ${field('Tên thiết bị','label',saved?.label||'','text','required maxlength="80" placeholder="Ví dụ: Điện thoại của Mai"')}
+ <p class="form-error" role="alert"></p><button class="primary" type="submit">Gửi đăng ký</button></form>`);
+ const f=$('#device-form');
+ f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;
+  try{
+   const label=f.elements.label.value.trim(),token=saved?.token||newDeviceToken();
+   const r=await directApi('workforce/device','POST',{token,label});
+   localStorage.setItem(deviceStorageKey(),JSON.stringify({token,id:r.id,label}));
+   closeModal();await refresh();toast('Đã gửi đăng ký thiết bị.');
+  }catch(err){f.querySelector('.form-error').textContent=err.message;btn.disabled=false}
+ };
+}
 function workforcePanel(){
  const w=state.workforce;if(!w?.staff)return `<section id="my-clock" class="panel settings-panel"><h2>Chấm công của tôi</h2><p>Chủ tiệm cần liên kết email đăng nhập với hồ sơ KTV trong Nhân sự.</p></section>`;
- const s=w.staff,a=w.attendance[0];
+ const s=w.staff,a=w.attendance[0],saved=currentDevice(),device=w.devices?.find(d=>d.id===saved?.id);
  return `<section id="my-clock" class="panel settings-panel"><h2>Chấm công của tôi</h2><p>${esc(s.name)} · ${employmentLabel(s.employmentType)}</p>
- ${s.employmentType==='fulltime'?`<p>${a?'Vào: '+esc(a.clockIn)+(a.clockOut?' · Ra: '+esc(a.clockOut):''):'Chưa chấm công hôm nay.'}</p>
- ${a?.clockOut?'':`<button class="primary" data-work-action="clock" data-id="${a?'out':'in'}">${a?'Chấm ra':'Chấm vào'} qua Wi-Fi</button>`}`:'<p>Thu nhập được tính theo từng đơn hoàn thành.</p>'}</section>`;
+ ${s.employmentType==='fulltime'?`<p>Thiết bị hiện tại · ${device?deviceStatus[device.status]:'Chưa đăng ký'}</p>
+ ${!device?'<button class="primary" data-action="register-device">Đăng ký thiết bị</button>':device.status==='pending'?'<p>Vui lòng chờ chủ tiệm duyệt trong mục Chấm công.</p>':device.status==='revoked'?'<p>Thiết bị đã bị thu hồi. Vui lòng liên hệ chủ tiệm.</p>':`
+ <p>${a?'Vào: '+esc(a.clockIn)+(a.clockOut?' · Ra: '+esc(a.clockOut):''):'Chưa chấm công hôm nay.'}</p>
+ ${a?.clockOut?'':`<button class="primary" data-work-action="clock" data-id="${a?'out':'in'}">${a?'Chấm ra':'Chấm vào'} qua Wi-Fi</button>`}`}`:'<p>Thu nhập được tính theo từng đơn hoàn thành.</p>'}</section>`;
 }
 function attendancePage(){
  const rows=[...(state.attendance||[])].sort((a,b)=>(b.date+b.clockIn).localeCompare(a.date+a.clockIn));
  return `<div class="page-heading"><div><div class="overline">CHỦ TIỆM</div><h1>Chấm công</h1><p>KTV toàn thời gian chấm vào và ra bằng mạng tiệm.</p></div></div>
+ <section class="panel settings-panel"><h2>Thiết bị chấm công</h2><p>Duyệt thiết bị của từng KTV. Thiết bị mới và lần chấm công bị từ chối được ghi bên dưới.</p>
+ ${(state.devices||[]).map(d=>`<div class="setting-row"><span>${esc(lookup('staff',d.staffId).name)} · ${esc(d.label)} · ${deviceStatus[d.status]}</span>
+ ${d.status!=='approved'?`<button class="secondary" data-device-decision="approved" data-id="${esc(d.id)}">Duyệt</button>`:''}
+ ${d.status!=='revoked'?`<button class="danger-text" data-device-decision="revoked" data-id="${esc(d.id)}">Thu hồi</button>`:''}</div>`).join('')||'<p>Chưa có thiết bị đăng ký.</p>'}
+ </section>
+ <section class="panel settings-panel"><h2>Cảnh báo và nhật ký thiết bị</h2>
+ <p>Hiển thị tối đa 200 sự kiện gần nhất. IP được máy chủ ghi nhận khi có thể xác minh mạng.</p>
+ ${(state.deviceEvents||[]).map(e=>`<div class="setting-row"><span>${esc(lookup('staff',e.staffId).name)} · ${esc(({new:'⚠ Thiết bị mới',denied:'⚠ Chấm công bị từ chối',approved:'Đã duyệt',revoked:'Đã thu hồi','clock-in':'Chấm vào','clock-out':'Chấm ra'})[e.type]||e.type)}</span>
+ <small>${esc(new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'medium'}).format(new Date(e.at)))} · IP ${esc(e.ip||'Chưa xác minh')}</small></div>`).join('')||'<p>Chưa có sự kiện.</p>'}
+ </section>
  <section class="panel settings-panel"><h2>Ghi chấm công thủ công</h2><p>Dùng khi kết nối mạng gặp lỗi. Ghi rõ lý do để đối soát.</p>
  <form id="manual-attendance"><div class="fields">
  ${selectField('KTV toàn thời gian','staffId',(state.staff||[]).filter(s=>s.employmentType==='fulltime').map(s=>[s.id,s.name]),'')}
@@ -322,7 +356,7 @@ async function workforceAction(action,id){
  $('#work-confirm').onclick=async e=>{
   e.currentTarget.disabled=true;
   try{
-   const result=action==='clock'?await directApi('workforce/clock','POST',{action:id}):action==='reconcile'?await api('owner/workforce/reconcile','POST',{}):await api('owner/workforce/payment','POST',{kind:action==='pay-earning'?'earnings':'payroll',id});
+   const result=action==='clock'?await directApi('workforce/clock','POST',{action:id,token:currentDevice()?.token}):action==='reconcile'?await api('owner/workforce/reconcile','POST',{}):await api('owner/workforce/payment','POST',{kind:action==='pay-earning'?'earnings':'payroll',id});
    closeModal();await refresh();toast(action==='reconcile'?`Đã tạo ${result.created}, bỏ qua ${result.skipped} đơn.`:'Đã cập nhật.');
   }catch(err){$('.form-error').textContent=err.message;$('#work-confirm').disabled=false}
  };
@@ -404,7 +438,7 @@ function searchDialog(){
 function notifications(){
  const rows=sortedBookings().filter(x=>x.status==='Chờ xác nhận'&&x.date>=state.today);
  const birthdays=birthdayReminders();
- dialog('Thông báo',`<div class="dialog-body"><h3>Sinh nhật khách hàng</h3>${birthdays.length?birthdays.map(birthdayItem).join(''):'<p>Không có sinh nhật trong 7 ngày tới.</p>'}<h3>Lịch chờ xác nhận</h3>${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
+ dialog('Thông báo',`<div class="dialog-body">${state.deviceAlerts&&(state.deviceAlerts.pending||state.deviceAlerts.denied)?`<h3>Cảnh báo chấm công</h3><p>${state.deviceAlerts.pending} thiết bị chờ duyệt · ${state.deviceAlerts.denied} lần bị từ chối trong 24 giờ qua.</p><button class="secondary" data-action="open-attendance">Xem chấm công</button>`:''}<h3>Sinh nhật khách hàng</h3>${birthdays.length?birthdays.map(birthdayItem).join(''):'<p>Không có sinh nhật trong 7 ngày tới.</p>'}<h3>Lịch chờ xác nhận</h3>${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
 }
 function pinInput(label,name){
  return field(label,name,'','password','required inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off"');
@@ -550,11 +584,17 @@ document.addEventListener('click',async e=>{
  if(el.dataset.edit){if(unlockedSection!==el.dataset.edit){await navTo(el.dataset.edit);return}editForm(el.dataset.edit,el.dataset.id);return}
  if(el.dataset.removeKind){await deletePrompt(el.dataset.removeKind,el.dataset.id);return}
  if(el.dataset.invoice){printInvoice(el.dataset.invoice);return}
+ if(el.dataset.deviceDecision){
+  const status=el.dataset.deviceDecision,id=el.dataset.id;
+  await api('owner/devices','POST',{id,status});await refresh();toast(status==='approved'?'Đã duyệt thiết bị.':'Đã thu hồi thiết bị.');return;
+ }
  if(el.dataset.workAction){await workforceAction(el.dataset.workAction,el.dataset.id);return}
  if(el.dataset.orderStatus){
   confirmOrderStatus(el.dataset.id,el.dataset.orderStatus);return;
  }
  switch(el.dataset.action){
+ case 'open-attendance':closeModal();await navTo('attendance');break;
+ case 'register-device':registerDeviceDialog();break;
  case 'my-clock':if(page!=='overview')await navTo('overview');if(menuOpen){menuOpen=false;render()}$('#my-clock')?.scrollIntoView({behavior:'smooth'});break;
  case 'new-order':orderDialog();break;
  case 'order-detail':orderDetail(el.dataset.id);break;

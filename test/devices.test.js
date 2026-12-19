@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { deviceRegistration, deviceDecision, deviceClock, deviceAlerts, deviceSelf } from '../functions/devices.js';
+import { networkHash } from '../functions/workforce.js';
+test('device approval, account binding and network checks',()=>{
+ const all={staff:[{id:'s',accountEmail:'a@example.com',status:'Đang làm việc',employmentType:'fulltime',shiftStart:'08:00',shiftEnd:'17:00'}],devices:[],deviceEvents:[],attendance:[]};
+ const ctx={uid:'u',email:'a@example.com',today:'2026-12-20',time:'08:00',now:'2026-12-20T01:00:00.000Z',ip:'192.0.2.1',network:{ipHash:networkHash('192.0.2.1')}};
+ const token=randomBytes(32).toString('base64url');
+ const apply=plan=>{for(const [kind,row] of plan.writes){const i=all[kind].findIndex(x=>x.id===row.id);if(i<0)all[kind].push(row);else all[kind][i]=row}};
+ const reg=deviceRegistration(all,ctx,{token,label:'Máy'});apply(reg);
+ assert.equal(deviceAlerts(all).pending,1);
+ assert.ok(deviceClock(all,{token,action:'in'},ctx).error);
+ apply(deviceDecision(all,{id:reg.result.id,status:'approved'},{...ctx,uid:'owner'}));
+ assert.equal(deviceSelf(all,ctx).devices[0].status,'approved');
+ assert.ok(deviceClock(all,{token,action:'in'},{...ctx,uid:'other'}).error);
+ assert.ok(deviceClock(all,{token,action:'in'},{...ctx,ip:'192.0.2.2'}).error);
+ apply(deviceClock(all,{token,action:'in'},ctx));
+ assert.equal(all.attendance[0].ipIn,ctx.ip);
+ apply(deviceDecision(all,{id:reg.result.id,status:'revoked'},{...ctx,uid:'owner'}));
+ assert.ok(deviceClock(all,{token,action:'out'},ctx).error);
+});

@@ -1,3 +1,4 @@
+import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './devices.js';
 import { deletionSections, deletionPlan, statusCorrection, directIp, manualAttendance } from './maintenance.js';
 import { onRequest } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
@@ -11,7 +12,7 @@ import { prepareOrder, nextOrderStatus } from './orders.js';
 
 initializeApp();
 const db=getFirestore();
-const kinds=['customers','services','staff','bookings',...businessKinds];
+const kinds=['customers','services','staff','bookings',...businessKinds,...deviceKinds];
 const statuses=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã hủy'];
 const memberRef=uid=>db.collection('spaflowMembers').doc(createHash('sha256').update(uid).digest('hex'));
 const tenantRef=id=>db.collection('spaflowTenants').doc(id);
@@ -87,7 +88,7 @@ async function publicRate(req,tenant){
 }
 export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},async(req,res)=>{
   res.set('Cache-Control','no-store');
-  const corsPath=['/api/workforce/network','/api/workforce/clock'].includes(req.path);
+  const corsPath=['/api/workforce/network','/api/workforce/clock','/api/workforce/device'].includes(req.path);
   if(corsPath){
     const origin=req.get('origin');
     if(origin&&origin!=='https://spaflow-tn-spa-bmt-667.web.app')return res.status(403).json({error:'Nguồn yêu cầu không hợp lệ.'});
@@ -151,7 +152,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       const [ts,rs,ss]=await Promise.all([t.get(),records.get(),security.get()]);
       if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
       const all=unpack(rs);
-      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),workforce:selfProjection(all,user.email,today())});
+      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(all,today()),deviceAlerts:role==='admin'?deviceAlerts(all):null,workforce:{...selfProjection(all,user.email,today()),...deviceSelf(all,{uid:user.uid,email:user.email})}});
     }
     if(path==='/api/pin/set'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');
@@ -193,7 +194,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       await requireUnlock(req,user,tenant,section);
       const [ts,rs]=await Promise.all([t.get(),records.get()]);
       const all=unpack(rs);
-      if(section==='attendance')return res.json({attendance:all.attendance,staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});
+      if(section==='attendance')return res.json({attendance:all.attendance,devices:all.devices.map(({uid,...d})=>d),deviceEvents:[...all.deviceEvents].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,200),staff:all.staff.map(({id,name,employmentType,shiftStart,shiftEnd})=>({id,name,employmentType,shiftStart,shiftEnd}))});
       if(section==='payroll')return res.json({earnings:all.earnings,payroll:all.payroll,staff:all.staff.map(({id,name,employmentType,baseSalary})=>({id,name,employmentType,baseSalary})),audit:audit(all)});
       if(section==='staff')return res.json({staff:all.staff.map(x=>({...x,earnings:totals(all)[x.id]}))});
       if(section==='settings'){
@@ -248,11 +249,29 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       await t.update({network:{ipHash:networkHash(str(req.body?.ip,'IP công khai',45))}});
       return res.json({ok:true});
     }
+    if(['/api/workforce/device','/api/workforce/clock','/api/owner/devices'].includes(path)&&req.method==='POST'){
+      const owner=path==='/api/owner/devices';
+      if(owner){
+        if(role!=='admin')fail(403,'Chỉ chủ tiệm được duyệt thiết bị.');
+        await requireUnlock(req,user,tenant,'attendance');
+      }
+      const result=await db.runTransaction(async tx=>{
+        const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
+        if(!ts.exists||!ms.exists||ms.data().tenant!==tenant||(owner&&ms.data().role!=='admin'))fail(403,'Không có quyền.');
+        const ctx={uid:user.uid,email:user.email,today:today(),time:vnTime(),now:new Date().toISOString(),ip:directIp(req.get('x-forwarded-for'),process.env.SPAFLOW_TRUSTED_PROXY_IPS),network:ts.data().network};
+        const all=unpack(rs),plan=owner?deviceDecision(all,req.body||{},ctx):path.endsWith('/device')?deviceRegistration(all,ctx,req.body||{}):deviceClock(all,req.body||{},ctx);
+        for(const [kind,row] of plan.writes){const {id,...data}=row;tx.set(records.doc(id),{kind,data});}
+        if(plan.writes.length)tx.update(t,{revision:FieldValue.increment(1)});
+        return {result:plan.result,error:plan.error,httpCode:plan.httpCode};
+      });
+      if(result.error)fail(result.httpCode||403,result.error);
+      return res.json(result.result);
+    }
     const workforceRoute=path.match(/^\/api\/(owner\/workforce|workforce)\/(clock|payroll|payment|reconcile)$/);
     if(workforceRoute&&req.method==='POST'){
       const [,area,action]=workforceRoute;
       if(action==='clock'){
-        if(area!=='workforce')fail(404,'Không tìm thấy chức năng.');
+        fail(400,'Vui lòng đăng ký thiết bị trước khi chấm công.');
       }else{
         if(area!=='owner/workforce'||role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.');
         await requireUnlock(req,user,tenant,'payroll');

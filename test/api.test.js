@@ -66,9 +66,22 @@ test('owner PIN, activity orders, online booking and tenant isolation',async()=>
     const fullStaff=(await request('staff','POST',{name:'An',specialty:'Massage',status:'Đang làm việc',employmentType:'fulltime',baseSalary:5000000,shiftStart:'08:00',shiftEnd:'17:00',accountEmail:'a@example.invalid'},a,staffKey)).data;
     assert.ok(fullStaff.id);
     assert.equal((await request('owner/network','POST',{ip:'127.0.0.1'},a,settingsKey)).status,200);
-    assert.equal((await request('workforce/clock','POST',{action:'in'},a)).status,200);
-    assert.equal((await request('workforce/clock','POST',{action:'out'},a)).status,200);
-    assert.equal((await request('workforce/clock','POST',{action:'in'},staff)).status,403);
+    const token=randomBytes(32).toString('base64url');
+    assert.equal((await request('workforce/clock','POST',{action:'in',token},a)).status,403);
+    const registration=await request('workforce/device','POST',{token,label:'Điện thoại A'},a);
+    assert.equal(registration.status,200);
+    assert.equal((await request('workforce/clock','POST',{action:'in',token},a)).status,403);
+    const attendanceKey=await unlock('attendance');
+    assert.equal((await request('owner/devices','POST',{id:registration.data.id,status:'approved'},staff,attendanceKey)).status,403);
+    assert.equal((await request('owner/devices','POST',{id:registration.data.id,status:'approved'},a,attendanceKey)).status,200);
+    assert.equal((await request('workforce/clock','POST',{action:'in',token},a)).status,200);
+    assert.equal((await request('workforce/clock','POST',{action:'out',token},a)).status,200);
+    assert.equal((await request('owner/devices','POST',{id:registration.data.id,status:'revoked'},a,attendanceKey)).status,200);
+    assert.equal((await request('workforce/clock','POST',{action:'in',token},a)).status,403);
+    const attendanceData=(await request('owner/state?section=attendance','GET',null,a,attendanceKey)).data;
+    assert.ok(attendanceData.deviceEvents.some(e=>e.type==='denied'));
+    assert.ok(attendanceData.deviceEvents.some(e=>e.type==='clock-in'&&e.ip==='127.0.0.1'));
+    assert.equal((await request('workforce/clock','POST',{action:'in',token},staff)).status,403);
     assert.equal((await request('public/shops/'+tenant)).status,404);
     assert.equal((await request('owner/online','POST',{enabled:true},a,settingsKey)).status,200);
     assert.equal((await request('public/shops/'+tenant)).data.services[0].name,'Massage');
@@ -84,8 +97,8 @@ test('owner PIN, activity orders, online booking and tenant isolation',async()=>
     assert.equal(preview.status,200);assert.equal(preview.data.counts.bookings,1);
     assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:'wrong'},a,customersKey)).status,409);
     assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:preview.data.fingerprint},a,customersKey)).status,200);
-    const attendanceKey=await unlock('attendance');
-    assert.equal((await request('owner/attendance/manual','POST',{staffId:fullStaff.id,date:localDate(),clockIn:'08:00',clockOut:'17:00',reason:'Kiểm tra'},a,attendanceKey)).status,200);
+    const manualKey=await unlock('attendance');
+    assert.equal((await request('owner/attendance/manual','POST',{staffId:fullStaff.id,date:localDate(),clockIn:'08:00',clockOut:'17:00',reason:'Kiểm tra'},a,manualKey)).status,200);
 
     assert.equal((await request('pin/set','POST',{pin:String(randomInt(100000,1000000)),password:passwordA},a)).status,200);
     assert.equal((await request('owner/state?section=customers','GET',null,a,customersKey)).status,423);
