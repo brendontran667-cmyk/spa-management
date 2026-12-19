@@ -30,7 +30,7 @@ jobs:
       - run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'
   deploy:
     needs: [test, emulator]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SPAFLOW_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
