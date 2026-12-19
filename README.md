@@ -170,7 +170,7 @@ khi chủ nền tảng phân bổ rõ ràng trong Family Box. Cần phát hành 
 Family Box tương ứng để có thao tác này. Đơn chưa phân bổ sẽ không xuất hiện
 trong SpaFlow. Chủ tiệm có thể đồng bộ lịch sử theo từng trang trong Cài đặt.
 
-Sự kiện Firestore cập nhật bản sao theo mã đơn. Biên nhận Family Box là nguồn
+Tác vụ đồng bộ mỗi phút cập nhật bản sao theo mã đơn. Biên nhận Family Box là nguồn
 xác nhận tiền đã thu. Giá trị đơn và phần tiệm được hiển thị riêng. Đơn tại nhà
 có thể có phần tiệm bằng 0 theo quy tắc chia tiền hiện hành của Family Box.
 SpaFlow chưa chuyển tiền, tự phân chia lại hoặc tạo bảng lương từ đơn Family Box.
@@ -190,7 +190,7 @@ Trước phát hành, tạo bản sao lưu Firestore, kiểm tra quyền đọc 
 trên dự án riêng. Sao lưu toàn bộ dự án dùng chung cần được quản trị viên Family Box
 phê duyệt. Không triển khai Firestore Rules hoặc xóa dữ liệu dùng chung từ repo này.
 Triển khai SpaFlow bằng codebase riêng và Hosting riêng. Hai repo cần phát hành
-phối hợp. Theo dõi lỗi các hàm syncFamilyBooking và syncFamilyReceipt sau phát hành.
+phối hợp. Theo dõi lỗi hàm syncFamilyOrders sau phát hành.
 Có thể chạy lại đồng bộ lịch sử từ Cài đặt nếu sự kiện bị gián đoạn.
 
 ## Giới hạn mở rộng

@@ -1,7 +1,7 @@
 import { orderData } from './order-queries.js';
 import { financialEvent } from './financial-audit.js';
-import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { linkFamilySpa, familyPage, syncFamilyOrder, routedSpa } from './familybox.js';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { linkFamilySpa, familyPage, pollFamilyOrders } from './familybox.js';
 import { releaseVersion } from './release.js';
 import { deviceKinds, deviceRegistration, deviceDecision, deviceClock, deviceSelf, deviceAlerts } from './devices.js';
 import { deletionSections, deletionPlan, statusCorrection, directIp, manualAttendance } from './maintenance.js';
@@ -477,10 +477,6 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
   }
 });
 
-export const syncFamilyBooking=onDocumentWritten({document:'bookings/{id}',region:'asia-southeast1',retry:true},async event=>{
- const before=event.data?.before.data(),after=event.data?.after.data();
- await syncFamilyOrder(db,event.params.id,routedSpa(before,null));
-});
-export const syncFamilyReceipt=onDocumentWritten({document:'receipts/{id}',region:'asia-southeast1',retry:true},async event=>{
- await syncFamilyOrder(db,event.params.id,event.data?.before.data()?.spa_id??null);
-});
+export const syncFamilyOrders=onSchedule({
+ schedule:'every 1 minutes',region:'asia-southeast1',timeoutSeconds:120,maxInstances:1
+},async()=>pollFamilyOrders(db));

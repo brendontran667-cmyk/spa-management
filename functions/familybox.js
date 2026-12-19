@@ -25,10 +25,11 @@ export async function syncFamilyOrder(db,id,previousSpa=null){
  if(!bookingIdPattern.test(id))return;
  const booking=db.doc('bookings/'+id),receipt=db.doc('receipts/'+id);
  await db.runTransaction(async tx=>{
-  const [bs,rs]=await Promise.all([tx.get(booking),tx.get(receipt)]);
+  const route=db.doc('spaflowFamilyBoxRoutes/'+id);
+  const [bs,rs,routeSnap]=await Promise.all([tx.get(booking),tx.get(receipt),tx.get(route)]);
   const b=bs.exists?bs.data():null,r=rs.exists?rs.data():null;
   const current=routedSpa(b,r);
-  const ids=[...new Set([current,previousSpa].filter(x=>Number.isSafeInteger(x)&&x>=0))];
+  const ids=[...new Set([current,previousSpa,routeSnap.data()?.spaId].filter(x=>Number.isSafeInteger(x)&&x>=0))];
   const [access,...links]=await Promise.all([tx.get(db.doc('system/access')),...ids.map(x=>tx.get(db.doc('spaflowFamilyBoxLinks/'+x)))]);
   const targets=links.flatMap((l,i)=>l.exists&&access.data()?.users?.some(u=>u.active&&u.role==='partner'&&u.email===l.data().email&&u.spaId===ids[i])?[{spa:ids[i],tenant:l.data().tenant}]:[]);
   const refs=targets.map(x=>db.doc('spaflowTenants/'+x.tenant+'/familyBoxOrders/'+id));
@@ -45,6 +46,8 @@ export async function syncFamilyOrder(db,id,previousSpa=null){
     changed.add(target.tenant);
    }
   });
+  if(targets.some(x=>x.spa===current)&&routeSnap.data()?.spaId!==current)tx.set(route,{spaId:current});
+  else if(!targets.some(x=>x.spa===current)&&routeSnap.exists)tx.delete(route);
   for(const tenant of changed)tx.update(db.doc('spaflowTenants/'+tenant),{revision:FieldValue.increment(1)});
  });
 }
@@ -73,4 +76,38 @@ export async function familyPage(db,tenant,cursor=''){
  for(const doc of page.docs)await syncFamilyOrder(db,doc.id);
  const next=page.size===20?mode+':'+page.docs.at(-1).id:mode==='spa'?'home:':null;
  return {processed:page.size,next};
+}
+
+// Firestore event triggers require database metadata permissions at deployment.
+// This scheduled cursor also supports projects with a restricted deployer.
+export async function pollFamilyOrders(db,now=Date.now()){
+ const checkpoint=db.doc('spaflowIntegrationState/familyBox');
+ const lease=await db.runTransaction(async tx=>{
+  const snap=await tx.get(checkpoint),d=snap.data()||{};
+  if(d.leaseUntil>now)return null;
+  tx.set(checkpoint,{...d,leaseUntil:now+150000});
+  return d;
+ });
+ if(!lease)return;
+ let lower=lease.cursor?lease.lower:Math.max(0,(lease.time??now-300000)-120000);
+ let cursor=lease.cursor||null;
+ try{
+  let complete=false;
+  for(let page=0;page<5;page++){
+   let q=db.collection('bookings').where('updated_at','>=',lower)
+    .orderBy('updated_at').orderBy(FieldPath.documentId()).limit(50);
+   if(cursor)q=q.startAfter(cursor.time,cursor.id);
+   const snap=await q.get();
+   for(const doc of snap.docs){
+    const b=doc.data();
+    if(routedSpa(b,null)!==null||b.mode==='home'||b.mode==='spa')await syncFamilyOrder(db,doc.id);
+   }
+   if(snap.size<50){complete=true;break}
+   const last=snap.docs.at(-1);cursor={time:last.data().updated_at,id:last.id};
+  }
+  await checkpoint.set(complete?{time:now-1000,leaseUntil:0}:{time:lease.time??now,lower,cursor,leaseUntil:0});
+ }catch(error){
+  await checkpoint.set({...lease,leaseUntil:0});
+  throw error;
+ }
 }
