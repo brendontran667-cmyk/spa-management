@@ -35,3 +35,54 @@
 #public-booking .primary{margin-top:15px}
 [hidden]{display:none!important}
 .status-select{border:1px solid #cbdccd;background:#edf5ec;color:#345b43;border-radius:8px;padding:7px 9px;font:inherit;font-size:12px;max-width:145px}
+.mobile-bottom{display:none}
+.calendar-panel{overflow:hidden}
+.calendar-toolbar,.calendar-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.calendar-toolbar{padding:16px;justify-content:space-between;border-bottom:1px solid var(--line)}
+.calendar-controls .secondary{padding:7px 11px;min-height:34px}
+.calendar-controls .selected,.is-today{background:#dcece0!important;color:#245940!important}
+.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.month-label,.month-cell{border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.month-label{text-align:center;padding:10px;font-size:12px;color:var(--muted)}
+.month-cell{min-height:112px;padding:5px;min-width:0}
+.month-cell.outside{background:#f6f7f3;color:#78847a}
+.month-day{border-radius:50%;width:29px;height:29px;font-weight:650}
+.month-events{display:grid;gap:3px}
+.calendar-event{display:flex;flex-direction:column;text-align:left;overflow:hidden;min-width:0;background:#dcece0;color:#245940;border-left:3px solid #5e9773;border-radius:5px;padding:4px 6px;font-size:11px;line-height:1.25}
+.calendar-event strong,.calendar-event span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.calendar-event.event-pending{background:#f8efd9;color:#795b25;border-color:#c9a55d}
+.calendar-event.event-done{background:#e6edf3;color:#415d74;border-color:#8199ae}
+.month-events .calendar-event{padding:3px 4px}
+.month-events .calendar-event span{display:none}
+.mobile-day-count{display:none}
+.time-head,.time-body{display:grid;grid-template-columns:55px repeat(var(--days),minmax(0,1fr))}
+.time-head>*{padding:10px 3px;text-align:center;font-size:12px;border-bottom:1px solid var(--line)}
+.time-body{height:var(--cal-height)}
+.time-labels{display:flex;flex-direction:column}
+.time-labels span{height:56px;flex-shrink:0;text-align:right;padding:3px 6px;color:var(--muted);font-size:10px}
+.time-column{position:relative;border-left:1px solid var(--line);background:repeating-linear-gradient(to bottom,#e6ebe4 0,#e6ebe4 1px,transparent 1px,transparent 56px);min-width:0}
+.time-column .calendar-event{position:absolute;z-index:1;border-top:1px solid white;box-sizing:border-box}
+@media(max-width:720px){
+ .mobile-bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:3;background:white;border-top:1px solid var(--line);padding:5px 5px calc(5px + env(safe-area-inset-bottom));justify-content:space-around}
+ .mobile-bottom button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:var(--green);min-width:56px;min-height:44px}
+ .main-content{padding-bottom:calc(85px + env(safe-area-inset-bottom))}
+ .calendar-toolbar{padding:10px;gap:9px}.calendar-toolbar>strong{width:100%;order:-1}
+ .calendar-controls{gap:4px}.calendar-controls .secondary{padding:6px 8px;font-size:12px}
+ .month-cell{min-height:48px;padding:2px}.month-events{display:none}.mobile-day-count{display:block;font-size:10px;color:var(--green);width:100%}
+ .month-day{width:25px;height:25px;font-size:12px}.month-label{padding:6px 1px}
+ .time-head,.time-body{grid-template-columns:42px repeat(var(--days),minmax(0,1fr))}
+ .calendar-event{font-size:11px}
+ .setting-row,.dialog-actions{flex-wrap:wrap}
+ .activity-panel .table-wrap,.list-panel .table-wrap{overflow:visible}
+ .activity-panel table,.activity-panel tbody,.activity-panel tr,.activity-panel td,.list-panel table,.list-panel tbody,.list-panel tr,.list-panel td{display:block;width:100%}
+ .activity-panel thead,.list-panel thead{display:none}
+ .activity-panel tr,.list-panel tr{padding:12px;border-bottom:1px solid var(--line)}
+ .activity-panel td,.list-panel td{border:0;padding:4px 0!important}
+ .activity-panel td:nth-child(3),.activity-panel td:nth-child(4){font-size:12px;color:var(--muted)}
+ .activity-panel td:last-child,.list-panel td:last-child{display:flex;justify-content:flex-end}
+ .dialog{max-height:calc(100dvh - 24px);overflow:auto}
+}
+@media(max-width:720px){
+ .time-calendar.week-view{overflow-x:auto}
+ .week-view .time-head,.week-view .time-body{min-width:760px}
+}

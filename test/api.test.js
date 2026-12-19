@@ -76,6 +76,17 @@ test('owner PIN, activity orders, online booking and tenant isolation',async()=>
     const full=(await request('owner/state?section=customers','GET',null,a,customersKey)).data.customers;
     assert.equal(full.length,2);assert.equal(full.find(c=>c.name==='Khách mới').phone,'0901234567');
     assert.equal((await request('state','GET',null,b)).data.customers.length,0);
+    const bookingKey=await unlock('bookings');
+    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy',confirmFinancialImpact:true},staff)).status,423);
+    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy'},a,bookingKey)).status,409);
+    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Đã hủy',confirmFinancialImpact:true},a,bookingKey)).status,200);
+    const preview=await request('owner/delete/preview','POST',{kind:'customers',id:activity.customers[0].id},a,customersKey);
+    assert.equal(preview.status,200);assert.equal(preview.data.counts.bookings,1);
+    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:'wrong'},a,customersKey)).status,409);
+    assert.equal((await request('owner/delete/confirm','POST',{kind:'customers',id:activity.customers[0].id,fingerprint:preview.data.fingerprint},a,customersKey)).status,200);
+    const attendanceKey=await unlock('attendance');
+    assert.equal((await request('owner/attendance/manual','POST',{staffId:fullStaff.id,date:localDate(),clockIn:'08:00',clockOut:'17:00',reason:'Kiểm tra'},a,attendanceKey)).status,200);
+
     assert.equal((await request('pin/set','POST',{pin:String(randomInt(100000,1000000)),password:passwordA},a)).status,200);
     assert.equal((await request('owner/state?section=customers','GET',null,a,customersKey)).status,423);
     const wrong='bad';

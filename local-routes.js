@@ -1,3 +1,4 @@
+import { deletionSections, deletionPlan, statusCorrection, manualAttendance } from './functions/maintenance.js';
 import { randomUUID } from 'node:crypto';
 import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
 import { prepareOrder, nextOrderStatus } from './functions/orders.js';
@@ -83,6 +84,31 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     }
     json(res,200,{[section==='revenue'?'bookings':section]:list(tenant,section==='revenue'?'bookings':section)});return true;
   }
+  if(path==='/api/owner/attendance/manual'&&req.method==='POST'){
+    unlock('attendance');const b=await body(req);
+    transact(()=>{
+      const row=manualAttendance(allFor(tenant),b,localDate(),user.id);
+      const {id,...data}=row;
+      if(list(tenant,'attendance').some(x=>x.id===id))update(tenant,'attendance',id,data);else insert(tenant,'attendance',row);
+    });
+    json(res,200,{ok:true});return true;
+  }
+  const deletion=path.match(/^\/api\/owner\/delete\/(preview|confirm)$/);
+  if(deletion&&req.method==='POST'){
+    const b=await body(req);
+    if(!Object.hasOwn(deletionSections,b.kind))fail(400,'Loại dữ liệu không hợp lệ.');
+    unlock(deletionSections[b.kind]);
+    if(deletion[1]==='preview'){
+      const plan=deletionPlan(allFor(tenant),b.kind,b.id);
+      json(res,200,{counts:plan.counts,fingerprint:plan.fingerprint});return true;
+    }
+    transact(()=>{
+      const plan=deletionPlan(allFor(tenant),b.kind,b.id);
+      if(plan.fingerprint!==b.fingerprint)fail(409,'Dữ liệu đã thay đổi. Vui lòng xem lại.');
+      for(const x of plan.items)db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,x.kind,x.id);
+    });
+    json(res,200,{ok:true});return true;
+  }
   if(path==='/api/owner/network'&&req.method==='POST'){
     unlock('settings');const b=await body(req);
     db.prepare('INSERT INTO tenant_network VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET ip_hash=excluded.ip_hash').run(tenant,networkHash(str(b.ip,'IP công khai',45)));
@@ -120,7 +146,16 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   const status=path.match(/^\/api\/activity\/orders\/([a-f0-9-]+)\/status$/);
   if(status&&req.method==='POST'){
     const b=await body(req);
-    transact(()=>{const row=list(tenant,'bookings').find(x=>x.id===status[1]);if(!row)fail(404,'Không tìm thấy đơn.');if(row.date<localDate()||!nextOrderStatus(row.status,b.status))fail(400,'Không thể chuyển trạng thái này.');const {id,...data}=row,next={id,...data,status:b.status},earning=bookingEarning(row,next,allFor(tenant),localDate());if(earning)insert(tenant,'earnings',earning);const {id:unused,...saved}=next;update(tenant,'bookings',id,saved)});
+    let authorized=false;
+    if(user.role==='admin'&&req.headers['x-spaflow-unlock']){unlock('bookings');authorized=true;}
+    transact(()=>{
+      const all=allFor(tenant),row=all.bookings.find(x=>x.id===status[1]);if(!row)fail(404,'Không tìm thấy đơn.');
+      const plan=statusCorrection(all,row,b.status,localDate(),authorized);
+      if(plan.remove.length&&!b.confirmFinancialImpact)fail(409,'Cần xác nhận ảnh hưởng đến thu nhập.');
+      for(const x of plan.remove)db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,x.kind,x.id);
+      if(plan.earning)insert(tenant,'earnings',plan.earning);
+      const {id,...data}=plan.next;update(tenant,'bookings',id,data);
+    });
     json(res,200,{ok:true});return true;
   }
   const contact=path.match(/^\/api\/activity\/customers\/([a-f0-9-]+)\/contact$/);
