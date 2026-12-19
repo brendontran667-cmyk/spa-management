@@ -3,6 +3,8 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
+import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './access.js';
+import { prepareOrder, nextOrderStatus } from './orders.js';
 
 initializeApp();
 const db=getFirestore();
@@ -51,59 +53,227 @@ function validate(kind,b,all,key){
     if(all.bookings.some(x=>x.id!==key&&x.staffId===staffId&&x.date===date&&x.status!=='Đã hủy'&&minutes(time)<minutes(x.time)+(all.services.find(s=>s.id===x.serviceId)?.duration||60)&&minutes(x.time)<minutes(time)+service.duration)) fail(409,'Nhân viên đã có lịch trong khoảng giờ này.');
   }
   const old=all.bookings.find(x=>x.id===key);
-  return {customerId,serviceId,staffId,date,time,status,price:old?.serviceId===serviceId?old.price:service.price,notes:str(b.notes,'ghi chú',1000,false)};
+  return {customerId,serviceId,staffId,date,time,status,price:old?.serviceId===serviceId?old.price:service.price,notes:str(b.notes,'ghi chú',1000,false),source:old?.source||'direct'};
 }
 function unpack(snap){
   const all=Object.fromEntries(kinds.map(k=>[k,[]]));
   for(const doc of snap.docs){const d=doc.data();if(kinds.includes(d.kind)) all[d.kind].push({id:doc.id,...d.data});}
   return all;
 }
+const securityRef=tenant=>db.collection('spaflowTenantSecurity').doc(tenant);
+const unlockRef=token=>db.collection('spaflowUnlocks').doc(hashToken(token));
+const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+async function requireUnlock(req,user,tenant,section){
+  if(!sections.includes(section))fail(400,'Mục không hợp lệ.');
+  const token=req.get('x-spaflow-unlock');
+  if(!token||!/^[A-Za-z0-9_-]{43}$/.test(token))fail(423,'Cần nhập PIN của chủ tiệm.');
+  const [u,s]=await Promise.all([unlockRef(token).get(),securityRef(tenant).get()]);
+  if(!u.exists||!s.exists||!validUnlock(u.data(),user.uid,tenant,section,s.data().version))fail(423,'Phiên mở khóa đã hết hạn.');
+}
+async function publicRate(req,tenant){
+  const key=hashToken(tenant+'|'+(req.ip||req.socket.remoteAddress||'unknown'));
+  const ref=db.collection('spaflowPublicLimits').doc(key);
+  const allowed=await db.runTransaction(async tx=>{
+    const snap=await tx.get(ref), now=Date.now(), d=snap.data();
+    const hits=d&&d.until>now?d.hits:0;
+    if(hits>=10)return false;
+    tx.set(ref,{hits:hits+1,until:d&&d.until>now?d.until:now+900000});
+    return true;
+  });
+  if(!allowed)fail(429,'Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.');
+}
 export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},async(req,res)=>{
   res.set('Cache-Control','no-store');
   try{
     const path=(req.path||'').replace(/\/$/,'');
-    if(path==='/api/config'&&req.method==='GET') return res.json({demo:false,today:today(),firebase:true});
+    if(path==='/api/config'&&req.method==='GET')return res.json({demo:false,today:today(),firebase:true});
+    const publicShop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
+    if(publicShop&&req.method==='GET'){
+      const tenant=publicShop[1];if(!uuidPattern.test(tenant))fail(404,'Không tìm thấy tiệm.');
+      const t=await tenantRef(tenant).get();
+      if(!t.exists||!t.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
+      const rs=await tenantRef(tenant).collection('records').where('kind','==','services').get();
+      return res.json({name:t.data().name,today:today(),services:rs.docs.map(d=>({id:d.id,name:d.data().data.name,duration:d.data().data.duration,price:d.data().data.price}))});
+    }
+    if(path==='/api/public/book'&&req.method==='POST'){
+      const tenant=str(req.body?.tenant,'tiệm');
+      if(!uuidPattern.test(tenant))fail(404,'Không tìm thấy tiệm.');
+      const shop=await tenantRef(tenant).get();
+      if(!shop.exists||!shop.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
+      await publicRate(req,tenant);
+      const t=tenantRef(tenant), records=t.collection('records');
+      await db.runTransaction(async tx=>{
+        const [ts,rs]=await Promise.all([tx.get(t),tx.get(records)]);
+        if(!ts.exists||!ts.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
+        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today(),{publicOrder:true});
+        if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
+        tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
+        tx.update(t,{revision:FieldValue.increment(1)});
+      });
+      return res.status(201).json({ok:true});
+    }
     const token=/^Bearer (.+)$/.exec(req.get('authorization')||'')?.[1];
-    if(!token) fail(401,'Vui lòng đăng nhập.');
+    if(!token)fail(401,'Vui lòng đăng nhập.');
     let user;
     try{user=await getAuth().verifyIdToken(token,true);}catch{fail(401,'Phiên đăng nhập hết hạn.');}
-    if(!user.email_verified) fail(403,'Vui lòng xác minh email trước khi sử dụng.');
+    if(!user.email_verified)fail(403,'Vui lòng xác minh email trước khi sử dụng.');
     const member=memberRef(user.uid);
     if(path==='/api/workspace'&&req.method==='POST'){
-      const name=str(req.body?.name,'tên tiệm');
-      const tenant=randomUUID();
+      const name=str(req.body?.name,'tên tiệm'),tenant=randomUUID();
       await db.runTransaction(async tx=>{
         const existing=await tx.get(member);
-        if(existing.exists) fail(409,'Tài khoản đã có không gian tiệm.');
-        tx.create(tenantRef(tenant),{name,revision:0,createdAt:FieldValue.serverTimestamp()});
+        if(existing.exists)fail(409,'Tài khoản đã có không gian tiệm.');
+        tx.create(tenantRef(tenant),{name,revision:0,onlineEnabled:false,createdAt:FieldValue.serverTimestamp()});
         tx.create(member,{tenant,role:'admin',uid:user.uid});
       });
       return res.status(201).json({ok:true});
     }
     const m=await member.get();
-    if(!m.exists) fail(409,'Tài khoản chưa có không gian tiệm.');
-    const {tenant,role}=m.data();
-    const t=tenantRef(tenant), records=t.collection('records');
+    if(!m.exists)fail(409,'Tài khoản chưa có không gian tiệm.');
+    const {tenant,role}=m.data(),t=tenantRef(tenant),records=t.collection('records'),security=securityRef(tenant);
     if(path==='/api/state'&&req.method==='GET'){
+      const [ts,rs,ss]=await Promise.all([t.get(),records.get(),security.get()]);
+      if(!ts.exists)fail(404,'Không tìm thấy tiệm.');
+      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,...activityProjection(unpack(rs),today())});
+    }
+    if(path==='/api/pin/set'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');
+      if(!user.auth_time||Date.now()/1000-user.auth_time>300)fail(401,'Vui lòng xác thực lại mật khẩu.');
+      const hash=pinHash(req.body?.pin);
+      await db.runTransaction(async tx=>{
+        const s=await tx.get(security);
+        tx.set(security,{hash,version:(s.data()?.version||0)+1,attempts:0,lockedUntil:0});
+      });
+      return res.json({ok:true});
+    }
+    if(path==='/api/pin/unlock'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được mở khóa.');
+      const section=req.body?.section;
+      if(!sections.includes(section))fail(400,'Mục không hợp lệ.');
+      const raw=newUnlock();
+      const result=await db.runTransaction(async tx=>{
+        const s=await tx.get(security);
+        if(!s.exists)return 'setup';
+        const d=s.data(),now=Date.now();
+        if(d.lockedUntil>now)return 'locked';
+        if(!checkPin(req.body?.pin,d.hash)){
+          const attempts=(d.lockedUntil&&d.lockedUntil<=now?0:d.attempts||0)+1;
+          tx.update(security,{attempts,lockedUntil:attempts>=5?now+900000:0});
+          return 'wrong';
+        }
+        tx.update(security,{attempts:0,lockedUntil:0});
+        tx.set(unlockRef(raw),{uid:user.uid,tenant,section,version:d.version,expires:now+unlockLifetime});
+        return 'ok';
+      });
+      if(result==='setup')fail(409,'Chủ tiệm cần thiết lập PIN.');
+      if(result==='locked')fail(429,'PIN bị khóa 15 phút do nhập sai nhiều lần.');
+      if(result==='wrong')fail(403,'PIN chưa đúng.');
+      return res.json({unlock:raw});
+    }
+    if(path==='/api/owner/state'&&req.method==='GET'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.');
+      const section=req.query.section;
+      await requireUnlock(req,user,tenant,section);
       const [ts,rs]=await Promise.all([t.get(),records.get()]);
-      if(!ts.exists) fail(404,'Không tìm thấy tiệm.');
-      return res.json({user:{id:user.uid,name:user.name||user.email,email:user.email,role,tenant_id:tenant,tenant_name:ts.data().name},today:today(),...unpack(rs)});
+      const all=unpack(rs);
+      if(section==='settings'){
+        const members=await db.collection('spaflowMembers').where('tenant','==',tenant).get();
+        return res.json({onlineEnabled:!!ts.data().onlineEnabled,members:members.docs.map(d=>({uid:d.data().uid,role:d.data().role,email:d.data().email||''}))});
+      }
+      if(section==='revenue')return res.json({bookings:all.bookings});
+      return res.json({[section]:all[section]});
+    }
+    if(path==='/api/owner/online'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
+      await requireUnlock(req,user,tenant,'settings');
+      if(typeof req.body?.enabled!=='boolean')fail(400,'Dữ liệu không hợp lệ.');
+      await t.update({onlineEnabled:req.body.enabled});
+      return res.json({ok:true});
+    }
+    if(path==='/api/owner/members'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
+      await requireUnlock(req,user,tenant,'settings');
+      const email=str(req.body?.email,'email',254);
+      let staff;
+      try{staff=await getAuth().getUserByEmail(email);}catch{fail(404,'Nhân viên cần tạo và xác minh tài khoản trước.');}
+      if(!staff.emailVerified||staff.disabled)fail(400,'Tài khoản nhân viên chưa được xác minh hoặc đã khóa.');
+      const ref=memberRef(staff.uid);
+      await db.runTransaction(async tx=>{
+        const existing=await tx.get(ref);
+        if(existing.exists)fail(409,'Tài khoản đã thuộc một tiệm.');
+        tx.create(ref,{tenant,role:'staff',uid:staff.uid,email:staff.email});
+      });
+      return res.status(201).json({ok:true});
+    }
+    const removeMember=path.match(/^\/api\/owner\/members\/([A-Za-z0-9_-]+)$/);
+    if(removeMember&&req.method==='DELETE'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
+      await requireUnlock(req,user,tenant,'settings');
+      const ref=memberRef(removeMember[1]);
+      await db.runTransaction(async tx=>{
+        const s=await tx.get(ref);
+        if(!s.exists||s.data().tenant!==tenant||s.data().role!=='staff')fail(404,'Không tìm thấy nhân viên.');
+        tx.delete(ref);
+      });
+      return res.json({ok:true});
+    }
+    if(path==='/api/activity/orders'&&req.method==='POST'){
+      const result=await db.runTransaction(async tx=>{
+        const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
+        if(!ts.exists||!ms.exists||ms.data().tenant!==tenant)fail(403,'Không có quyền.');
+        const {newCustomer,booking}=prepareOrder(req.body,unpack(rs),today());
+        if(newCustomer)tx.create(records.doc(newCustomer.id),{kind:'customers',data:(({id,...d})=>d)(newCustomer)});
+        tx.create(records.doc(booking.id),{kind:'bookings',data:(({id,...d})=>d)(booking)});
+        tx.update(t,{revision:FieldValue.increment(1)});
+        return {id:booking.id};
+      });
+      return res.status(201).json(result);
+    }
+    const orderStatus=path.match(/^\/api\/activity\/orders\/([a-f0-9-]+)\/status$/);
+    if(orderStatus&&req.method==='POST'){
+      const ref=records.doc(orderStatus[1]);
+      await db.runTransaction(async tx=>{
+        const [rs,ms]=await Promise.all([tx.get(ref),tx.get(member)]);
+        if(!ms.exists||ms.data().tenant!==tenant||!rs.exists||rs.data().kind!=='bookings')fail(404,'Không tìm thấy đơn.');
+        const d=rs.data().data;
+        if(d.date<today()||!nextOrderStatus(d.status,req.body?.status))fail(400,'Không thể chuyển trạng thái này.');
+        tx.update(ref,{'data.status':req.body.status});
+        tx.update(t,{revision:FieldValue.increment(1)});
+      });
+      return res.json({ok:true});
+    }
+    const contact=path.match(/^\/api\/activity\/customers\/([a-f0-9-]+)\/contact$/);
+    if(contact&&req.method==='POST'){
+      const phone=str(req.body?.phone,'số điện thoại',30,false),birthDate=req.body?.birthDate||'';
+      if(!validBirthDate(birthDate,today())||(!phone&&!birthDate))fail(400,'Vui lòng nhập thông tin hợp lệ.');
+      const ref=records.doc(contact[1]);
+      await db.runTransaction(async tx=>{
+        const [rs,ms]=await Promise.all([tx.get(ref),tx.get(member)]);
+        if(!ms.exists||ms.data().tenant!==tenant||!rs.exists||rs.data().kind!=='customers')fail(404,'Không tìm thấy khách.');
+        const current=rs.data().data,changes={};
+        if(phone&&!current.phone)changes['data.phone']=phone;
+        if(birthDate&&!current.birthDate)changes['data.birthDate']=birthDate;
+        if(!Object.keys(changes).length)fail(409,'Thông tin đã có. Chủ tiệm có thể chỉnh sửa.');
+        tx.update(ref,changes);
+        tx.update(t,{revision:FieldValue.increment(1)});
+      });
+      return res.json({ok:true});
     }
     const match=path.match(/^\/api\/(customers|services|staff|bookings)(?:\/([a-f0-9-]+))?$/);
-    if(!match||!['POST','PUT','DELETE'].includes(req.method)) fail(404,'Không tìm thấy chức năng.');
-    if(role!=='admin') fail(403,'Chỉ quản trị viên được chỉnh sửa.');
+    if(!match||!['POST','PUT','DELETE'].includes(req.method))fail(404,'Không tìm thấy chức năng.');
+    if(role!=='admin')fail(403,'Chỉ chủ tiệm được chỉnh sửa.');
     const [,kind,key]=match;
-    if((req.method==='POST'&&key)||(req.method!=='POST'&&!key)) fail(400,'Đường dẫn không hợp lệ.');
+    await requireUnlock(req,user,tenant,kind);
+    if((req.method==='POST'&&key)||(req.method!=='POST'&&!key))fail(400,'Đường dẫn không hợp lệ.');
     const record=records.doc(key||randomUUID());
     const result=await db.runTransaction(async tx=>{
-      // Every write also updates the tenant revision to serialize conflicting changes.
       const [ts,ms,rs]=await Promise.all([tx.get(t),tx.get(member),tx.get(records)]);
-      if(!ts.exists||!ms.exists||ms.data().tenant!==tenant||ms.data().role!=='admin') fail(403,'Không có quyền.');
-      const all=unpack(rs), existing=key?all[kind].find(x=>x.id===key):null;
-      if(key&&!existing) fail(404,'Không tìm thấy dữ liệu.');
+      if(!ts.exists||!ms.exists||ms.data().tenant!==tenant||ms.data().role!=='admin')fail(403,'Không có quyền.');
+      const all=unpack(rs),existing=key?all[kind].find(x=>x.id===key):null;
+      if(key&&!existing)fail(404,'Không tìm thấy dữ liệu.');
       if(req.method==='DELETE'){
         const ref={customers:'customerId',services:'serviceId',staff:'staffId'}[kind];
-        if(ref&&all.bookings.some(x=>x[ref]===key)) fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
+        if(ref&&all.bookings.some(x=>x[ref]===key))fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
         tx.delete(record);
       }else{
         const data=validate(kind,req.body,all,key);
@@ -116,8 +286,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     });
     return res.status(req.method==='POST'?201:200).json(result);
   }catch(e){
-    if(!e.httpCode) console.error('SpaFlow request failed',e);
+    if(!e.httpCode)console.error('SpaFlow request failed',e);
     return res.status(e.httpCode||500).json({error:e.httpCode?e.message:'Có lỗi xảy ra. Vui lòng thử lại.'});
   }
 });
-import { validBirthDate } from './birth-date.js';

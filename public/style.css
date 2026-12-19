@@ -26,3 +26,11 @@
 .birthday-tag{background:#f5ead4;color:#785925;border-radius:20px;padding:5px 10px;font-size:12px;font-weight:650;white-space:nowrap}
 .birthday-empty{margin:0 20px 12px;color:var(--muted);font-size:13px;line-height:1.5}
 .dialog-body .birthday-item{padding-inline:0}
+.activity-panel{margin-top:22px}
+.activity-panel .panel-header{flex-wrap:wrap}
+.settings-panel p{font-size:14px;color:var(--muted);margin:12px 0}
+.settings-panel a{color:var(--green);font-weight:650}
+.settings-panel .fields,.settings-panel .quick-links{margin-top:14px}
+.dialog-body .field+.field{margin-top:10px}
+#public-booking .primary{margin-top:15px}
+[hidden]{display:none!important}

@@ -1,0 +1,124 @@
+import { randomUUID } from 'node:crypto';
+import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, validUnlock, activityProjection } from './functions/access.js';
+import { prepareOrder, nextOrderStatus } from './functions/orders.js';
+import { validBirthDate } from './functions/birth-date.js';
+
+export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings'].map(k=>[k,list(tenant,k)]));
+  const enabled=tenant=>!!db.prepare('SELECT online_enabled FROM tenant_options WHERE tenant_id=?').get(tenant)?.online_enabled;
+  const insert=(tenant,kind,record)=>{
+    const {id,...data}=record;
+    db.prepare('INSERT INTO records VALUES(?,?,?,?,?)').run(id,tenant,kind,JSON.stringify(data),new Date().toISOString());
+  };
+  const update=(tenant,kind,id,data)=>db.prepare('UPDATE records SET data=? WHERE tenant_id=? AND kind=? AND id=?').run(JSON.stringify(data),tenant,kind,id);
+  const transact=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}};
+  const shop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
+  if(shop&&req.method==='GET'){
+    const tenant=shop[1],t=uuid.test(tenant)&&db.prepare('SELECT name FROM tenants WHERE id=?').get(tenant);
+    if(!t||!enabled(tenant))fail(404,'Tiệm chưa mở đặt lịch online.');
+    json(res,200,{name:t.name,today:localDate(),services:list(tenant,'services').map(({id,name,duration,price})=>({id,name,duration,price}))});return true;
+  }
+  if(path==='/api/public/book'&&req.method==='POST'){
+    rate(req);const b=await body(req),tenant=b.tenant;
+    if(typeof tenant!=='string'||!uuid.test(tenant)||!enabled(tenant))fail(404,'Tiệm chưa mở đặt lịch online.');
+    transact(()=>{const {newCustomer,booking}=prepareOrder(b,allFor(tenant),localDate(),{publicOrder:true});if(newCustomer)insert(tenant,'customers',newCustomer);insert(tenant,'bookings',booking)});
+    json(res,201,{ok:true});return true;
+  }
+  if(!user)return false;
+  const tenant=user.tenant_id;
+  const security=()=>db.prepare('SELECT * FROM tenant_security WHERE tenant_id=?').get(tenant);
+  const requireOwner=()=>{if(user.role!=='admin')fail(403,'Chỉ chủ tiệm được truy cập.')};
+  const unlock=section=>{
+    requireOwner();
+    const token=req.headers['x-spaflow-unlock'];
+    if(!sections.includes(section)||typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token))fail(423,'Cần nhập PIN của chủ tiệm.');
+    const u=db.prepare('SELECT user_id AS uid,tenant_id AS tenant,section,version,expires FROM unlocks WHERE token_hash=?').get(hashToken(token));
+    if(!validUnlock(u,user.id,tenant,section,security()?.version))fail(423,'Phiên mở khóa đã hết hạn.');
+  };
+  if(path==='/api/state'&&req.method==='GET'){
+    json(res,200,{user,today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate())});return true;
+  }
+  if(path==='/api/pin/set'&&req.method==='POST'){
+    requireOwner();const b=await body(req);
+    const account=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
+    if(!(user.id==='demo-workspace-admin'&&!production)&&!(typeof b.password==='string'&&b.password.length<=256&&verifyPassword(b.password,account.password_hash)))fail(401,'Mật khẩu chưa đúng.');
+    const hash=pinHash(b.pin);
+    db.prepare('INSERT INTO tenant_security VALUES(?,?,1,0,0) ON CONFLICT(tenant_id) DO UPDATE SET hash=excluded.hash,version=tenant_security.version+1,attempts=0,locked_until=0').run(tenant,hash);
+    json(res,200,{ok:true});return true;
+  }
+  if(path==='/api/pin/unlock'&&req.method==='POST'){
+    requireOwner();const b=await body(req);
+    if(!sections.includes(b.section))fail(400,'Mục không hợp lệ.');
+    const raw=newUnlock();
+    const result=transact(()=>{
+      const s=security(),now=Date.now();
+      if(!s)return 'setup';
+      if(s.locked_until>now)return 'locked';
+      if(!checkPin(b.pin,s.hash)){
+        const attempts=(s.locked_until&&s.locked_until<=now?0:s.attempts)+1;
+        db.prepare('UPDATE tenant_security SET attempts=?,locked_until=? WHERE tenant_id=?').run(attempts,attempts>=5?now+900000:0,tenant);return 'wrong';
+      }
+      db.prepare('UPDATE tenant_security SET attempts=0,locked_until=0 WHERE tenant_id=?').run(tenant);
+      db.prepare('DELETE FROM unlocks WHERE expires<=?').run(now);
+      db.prepare('INSERT INTO unlocks VALUES(?,?,?,?,?,?)').run(hashToken(raw),user.id,tenant,b.section,s.version,now+unlockLifetime);
+      return 'ok';
+    });
+    if(result==='setup')fail(409,'Chủ tiệm cần thiết lập PIN.');
+    if(result==='locked')fail(429,'PIN bị khóa 15 phút do nhập sai nhiều lần.');
+    if(result==='wrong')fail(403,'PIN chưa đúng.');
+    json(res,200,{unlock:raw});return true;
+  }
+  if(path==='/api/owner/state'&&req.method==='GET'){
+    const section=url.searchParams.get('section');unlock(section);
+    if(section==='settings'){
+      const members=db.prepare('SELECT id AS uid,role,email FROM users WHERE tenant_id=?').all(tenant);
+      json(res,200,{onlineEnabled:enabled(tenant),members});return true;
+    }
+    json(res,200,{[section==='revenue'?'bookings':section]:list(tenant,section==='revenue'?'bookings':section)});return true;
+  }
+  if(path==='/api/owner/online'&&req.method==='POST'){
+    unlock('settings');const b=await body(req);
+    if(typeof b.enabled!=='boolean')fail(400,'Dữ liệu không hợp lệ.');
+    db.prepare('INSERT INTO tenant_options VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET online_enabled=excluded.online_enabled').run(tenant,Number(b.enabled));
+    json(res,200,{ok:true});return true;
+  }
+  if(path==='/api/activity/orders'&&req.method==='POST'){
+    const b=await body(req);
+    const result=transact(()=>{const {newCustomer,booking}=prepareOrder(b,allFor(tenant),localDate());if(newCustomer)insert(tenant,'customers',newCustomer);insert(tenant,'bookings',booking);return {id:booking.id}});
+    json(res,201,result);return true;
+  }
+  const status=path.match(/^\/api\/activity\/orders\/([a-f0-9-]+)\/status$/);
+  if(status&&req.method==='POST'){
+    const b=await body(req);
+    transact(()=>{const row=list(tenant,'bookings').find(x=>x.id===status[1]);if(!row)fail(404,'Không tìm thấy đơn.');if(row.date<localDate()||!nextOrderStatus(row.status,b.status))fail(400,'Không thể chuyển trạng thái này.');const {id,...data}=row;update(tenant,'bookings',id,{...data,status:b.status})});
+    json(res,200,{ok:true});return true;
+  }
+  const contact=path.match(/^\/api\/activity\/customers\/([a-f0-9-]+)\/contact$/);
+  if(contact&&req.method==='POST'){
+    const b=await body(req),phone=str(b.phone,'số điện thoại',30,false),birthDate=b.birthDate||'';
+    if(!validBirthDate(birthDate,localDate())||(!phone&&!birthDate))fail(400,'Vui lòng nhập thông tin hợp lệ.');
+    transact(()=>{const row=list(tenant,'customers').find(x=>x.id===contact[1]);if(!row)fail(404,'Không tìm thấy khách.');const {id,...data}=row,changes={};if(phone&&!row.phone)changes.phone=phone;if(birthDate&&!row.birthDate)changes.birthDate=birthDate;if(!Object.keys(changes).length)fail(409,'Thông tin đã có. Chủ tiệm có thể chỉnh sửa.');update(tenant,'customers',id,{...data,...changes})});
+    json(res,200,{ok:true});return true;
+  }
+  const match=path.match(/^\/api\/(customers|services|staff|bookings)(?:\/([a-f0-9-]+))?$/);
+  if(match&&['POST','PUT','DELETE'].includes(req.method)){
+    const [,kind,key]=match;unlock(kind);
+    if((req.method==='POST'&&key)||(req.method!=='POST'&&!key))fail(400,'Đường dẫn không hợp lệ.');
+    const b=req.method==='DELETE'?null:await body(req);
+    const result=transact(()=>{
+      const all=allFor(tenant),existing=key&&all[kind].find(x=>x.id===key);
+      if(key&&!existing)fail(404,'Không tìm thấy dữ liệu.');
+      if(req.method==='DELETE'){
+        const ref={customers:'customerId',services:'serviceId',staff:'staffId'}[kind];
+        if(ref&&all.bookings.some(x=>x[ref]===key))fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
+        db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,kind,key);return {ok:true};
+      }
+      const data=validate(tenant,kind,b,key),id=key||randomUUID();
+      if(key)update(tenant,kind,key,data);else insert(tenant,kind,{id,...data});
+      return {id,...data};
+    });
+    json(res,req.method==='POST'?201:200,result);return true;
+  }
+  return false;
+}

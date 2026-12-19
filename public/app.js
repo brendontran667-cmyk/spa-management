@@ -27,11 +27,12 @@ function icon(name,size=20){return `<svg class="icon" width="${size}" height="${
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>new Intl.NumberFormat('vi-VN').format(n||0)+' ₫';
-const nav=[['overview','grid','Tổng quan'],['bookings','calendar','Lịch hẹn'],['customers','users','Khách hàng'],['services','spark','Dịch vụ'],['staff','staff','Nhân sự'],['revenue','chart','Doanh thu']];
+const nav=[['overview','grid','Hoạt động của tiệm'],['bookings','calendar','Lịch hẹn'],['customers','users','Khách hàng'],['services','spark','Dịch vụ'],['staff','staff','Nhân sự'],['revenue','chart','Doanh thu']];
+const ownerSections=['bookings','customers','services','staff','revenue','settings'];
 const names=Object.fromEntries(nav.map(([k,,v])=>[k,v]));
 const singular={bookings:'lịch hẹn',customers:'khách hàng',services:'dịch vụ',staff:'nhân viên'};
 const statusList=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã hủy'];
-let state=null,config=null,page='overview',filter='',dateFilter='',modal=null,menuOpen=false;
+let state=null,config=null,page='overview',filter='',dateFilter='',modal=null,menuOpen=false,unlockToken='',unlockedSection='',pendingNavigation=null;
 let toastTimer;
 function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3200)}
 let cloudConfig=null;
@@ -61,13 +62,21 @@ async function api(path,method='GET',data){
  }
  if(cloudConfig&&path==='logout'){sessionStorage.removeItem('spaflow-firebase-session');return {ok:true}}
  const headers=method==='GET'?{}:{'Content-Type':'application/json'};
+ if(unlockToken)headers['X-SpaFlow-Unlock']=unlockToken;
  if(cloudConfig&&path!=='config')headers.Authorization='Bearer '+await cloudToken();
  const r=await fetch('/api/'+path,{method,headers,...(method==='GET'?{}:{body:JSON.stringify(data||{})})});
  const result=await r.json();
  if(!r.ok)throw Object.assign(new Error(result.error||'Có lỗi xảy ra.'),{status:r.status});
  return result;
 }
-async function refresh(){state=await api('state');render()}
+async function refresh(){
+ const base=await api('state');
+ if(unlockToken&&unlockedSection){
+  try{Object.assign(base,await api('owner/state?section='+encodeURIComponent(unlockedSection)))}
+  catch(e){if(e.status!==423)throw e;unlockToken='';unlockedSection='';page='overview';history.replaceState(null,'','#overview');toast('Phiên mở khóa đã hết hạn.')}
+ }
+ state=base;render();
+}
 function dateOffset(date,offset){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)}
 function formatDate(date,opts={day:'2-digit',month:'2-digit',year:'numeric'}){return new Intl.DateTimeFormat('vi-VN',{timeZone:'UTC',...opts}).format(new Date(date+'T12:00:00Z'))}
 function lookup(kind,id){return state[kind].find(x=>x.id===id)||{name:'—'}}
@@ -75,7 +84,18 @@ function initials(name){return name.trim().split(/\s+/).slice(-2).map(x=>x[0]).j
 function avatar(name,seed=0,large=false){let h=seed;for(const c of name)h=(h*31+c.charCodeAt(0))>>>0;return `<span class="avatar tone-${h%6} ${large?'large':''}">${esc(initials(name))}</span>`}
 function badge(s){return `<span class="badge ${({'Chờ xác nhận':'pending','Đã xác nhận':'confirmed','Hoàn thành':'done','Đã hủy':'cancelled','Đang làm việc':'done','Tạm nghỉ':'pending'})[s]||''}"><i></i>${esc(s)}</span>`}
 function sortedBookings(){return [...state.bookings].sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))}
-function navTo(p){page=p;filter='';dateFilter='';menuOpen=false;closeModal();if(location.hash!=='#'+p)history.pushState(null,'','#'+p);render();window.scrollTo(0,0)}
+async function navTo(p){
+ if(!state)return;
+ if(ownerSections.includes(p)&&!(unlockedSection===p&&unlockToken)){
+  if(state.user.role!=='admin'){toast('Chỉ chủ tiệm được truy cập mục này.');return}
+  unlockToken='';unlockedSection='';page='overview';menuOpen=false;closeModal();
+  history.replaceState(null,'','#overview');await refresh();pinDialog(p);return;
+ }
+ if(p==='overview'){unlockToken='';unlockedSection='';}
+ page=p;filter='';dateFilter='';menuOpen=false;closeModal();
+ if(location.hash!=='#'+p)history.pushState(null,'','#'+p);
+ await refresh();window.scrollTo(0,0);
+}
 function logo(){return `<span class="brand-mark">${icon('leaf',27)}</span><span class="brand-text">SpaFlow<small>SPA MANAGEMENT</small></span>`}
 function shell(content){
  const title=names[page]||'Cài đặt';
@@ -93,16 +113,16 @@ function shell(content){
  </div></aside>
  <div class="main-area">
  <header class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Mở menu">${icon('menu')}</button><span class="crumb-root">Không gian làm việc</span>${icon('chevron',15)}<strong>${title}</strong></div>
- <div class="top-actions"><button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button><button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${(pendingCount()||birthdayReminders().length)?'<i></i>':''}</button></div></header>
+ <div class="top-actions">${unlockedSection&&unlockedSection!=='settings'?`<button class="search-trigger" data-action="search">${icon('search',18)}<span>Tìm kiếm...</span><kbd>⌘ K</kbd></button>`:''}<button class="icon-btn notification" data-action="notifications" aria-label="Thông báo">${icon('bell',21)}${(pendingCount()||birthdayReminders().length)?'<i></i>':''}</button></div></header>
  <main class="main-content">${content}</main>
  </div></div>`;
 }
 function pendingCount(){return state.bookings.filter(b=>b.status==='Chờ xác nhận'&&b.date>=state.today).length}
-function birthdayReminders(){return upcomingBirthdays(state.customers,state.today)}
+function birthdayReminders(){return state.birthdayReminders||[]}
 function birthdayLabel(days){return days===0?'Hôm nay':days===1?'Ngày mai':'Còn '+days+' ngày'}
 function birthdayItem(item){
  const c=item.customer;
- return `<button class="result-item birthday-item" data-edit="customers" data-id="${c.id}"><span class="person-cell">${avatar(c.name)}<span><strong>${esc(c.name)}</strong><small>${formatDate(item.date,{day:'2-digit',month:'2-digit'})}</small></span></span><span class="birthday-tag">${birthdayLabel(item.daysUntil)}</span></button>`;
+ return `<div class="result-item birthday-item"><span class="person-cell">${avatar(c.name)}<span><strong>${esc(c.name)}</strong><small>${formatDate(item.date,{day:'2-digit',month:'2-digit'})}</small></span></span><span class="birthday-tag">${birthdayLabel(item.daysUntil)}</span></div>`;
 }
 function birthdayPanel(){
  const rows=birthdayReminders();
@@ -111,20 +131,21 @@ function birthdayPanel(){
 function metric(ico,label,value,caption,tone){return `<div class="metric"><div class="metric-icon ${tone}">${icon(ico,23)}</div><div class="metric-body"><span>${label}</span><strong>${value}</strong><small>${caption}</small></div></div>`}
 function dashboard(){
  const today=sortedBookings().filter(x=>x.date===state.today);
- const revenue=today.filter(x=>x.status==='Hoàn thành').reduce((s,x)=>s+x.price,0);
- const first=state.user.name.split(' ').slice(-2).join(' ');
- return `<section class="hero"><div class="hero-copy"><div class="eyebrow">${icon('spark',15)} KHÔNG GIAN QUẢN LÝ</div><h1>Xin chào, ${esc(first)}</h1><p>Cùng theo dõi hoạt động của tiệm hôm nay nhé.</p><button class="primary" data-create="bookings">${icon('plus',18)} Đặt lịch hẹn</button></div><div class="hero-art" aria-hidden="true"></div></section>
- <div class="section-heading"><div><div class="overline">TỔNG QUAN HÔM NAY</div><h2>Hoạt động của tiệm</h2></div><div class="date-pill">${icon('calendar',16)} ${formatDate(state.today,{weekday:'short',day:'numeric',month:'long'})}</div></div>
+ const orders=sortedBookings().filter(x=>x.status!=='Đã hủy');
+ return `<section class="hero"><div class="hero-copy"><div class="eyebrow">${icon('spark',15)} TIẾP NHẬN ĐƠN</div><h1>Xin chào, ${esc(state.user.name.split(' ').slice(-2).join(' '))}</h1><p>Tiếp nhận khách tại tiệm hoặc theo dõi lịch đặt online.</p><button class="primary" data-action="new-order">${icon('plus',18)} Nhập đơn mới</button></div><div class="hero-art" aria-hidden="true"></div></section>
+ <div class="section-heading"><div><div class="overline">HÔM NAY</div><h2>Hoạt động của tiệm</h2></div><div class="date-pill">${icon('calendar',16)} ${formatDate(state.today,{weekday:'short',day:'numeric',month:'long'})}</div></div>
  <section class="metrics">
- ${metric('calendar','Lịch hẹn hôm nay',today.filter(x=>x.status!=='Đã hủy').length,'Lịch trong ngày','mint')}
- ${metric('wallet','Doanh thu hôm nay',money(revenue),'Từ lịch hoàn thành','sand')}
- ${metric('users','Tổng khách hàng',state.customers.length,'Khách trong hệ thống','lavender')}
+ ${metric('calendar','Đơn hôm nay',today.filter(x=>x.status!=='Đã hủy').length,'Lịch trong ngày','mint')}
+ ${metric('clock','Chờ xác nhận',pendingCount(),'Đơn sắp tới','sand')}
+ ${metric('users','Khách cần bổ sung SĐT',state.customers.filter(c=>c.needsPhone).length,'Có thể xin sau','lavender')}
  ${metric('staff','Nhân sự hoạt động',state.staff.filter(x=>x.status==='Đang làm việc').length,'Đang làm việc','peach')}
  </section>
- ${birthdayPanel()}
- <div class="dashboard-grid"><section class="panel appointments"><div class="panel-header"><div><h2>Lịch hẹn hôm nay</h2><p>Danh sách lịch hẹn của tiệm</p></div><button class="text-btn" data-nav="bookings">Xem tất cả ${icon('arrow',16)}</button></div>
- ${today.length?bookingTable(today.slice(0,6),true):empty('Chưa có lịch hẹn hôm nay.','bookings')}</section>
- <section class="panel chart-panel"><div class="panel-header"><div><h2>Doanh thu</h2><p>7 ngày gần nhất</p></div><span class="chart-icon">${icon('chart',19)}</span></div>${revenueChart()}</section></div>`;
+ <section class="panel activity-panel"><div class="panel-header"><div><h2>Đơn tại tiệm và online</h2><p>Hôm nay và 7 ngày tới</p></div><button class="secondary" data-action="new-order">${icon('plus',16)} Nhập đơn</button></div>
+ ${orders.length?`<div class="table-wrap"><table><thead><tr><th>Khách hàng</th><th>Dịch vụ</th><th>Ngày / giờ</th><th>Nguồn</th><th>Trạng thái</th><th></th></tr></thead><tbody>${orders.map(b=>{
+ const c=lookup('customers',b.customerId),s=lookup('services',b.serviceId);
+ return `<tr><td><div class="person-cell">${avatar(c.name)}<span><strong>${esc(c.name)}</strong>${c.needsPhone?'<small>Cần bổ sung SĐT</small>':''}</span></div></td><td>${esc(s.name)}</td><td class="time-cell">${formatDate(b.date)} · ${esc(b.time)}</td><td>${b.source==='website'?'Website':'Tại tiệm'}</td><td>${badge(b.status)}</td><td><button class="icon-btn" data-action="order-detail" data-id="${b.id}" aria-label="Xem đơn">${icon('chevron',17)}</button></td></tr>`;
+ }).join('')}</tbody></table></div>`:'<div class="empty">Chưa có đơn sắp tới.</div>'}</section>
+ ${birthdayPanel()}`;
 }
 function bookingTable(rows,compact=false){
  return `<div class="table-wrap"><table><thead><tr><th>Khách hàng</th><th>Dịch vụ</th><th>${compact?'Giờ':'Ngày / giờ'}</th><th>Trạng thái</th>${compact?'':'<th></th>'}</tr></thead><tbody>
@@ -159,20 +180,21 @@ function recordTable(kind,rows){
 function render(){
  if(!state){renderLogin();return}
  if(![...nav.map(x=>x[0]),'settings'].includes(page))page='overview';
- let content=page==='overview'?dashboard():page==='revenue'?`<div class="page-heading"><div><div class="overline">BÁO CÁO</div><h1>Doanh thu</h1><p>Thống kê từ các lịch hẹn đã hoàn thành.</p></div></div><section class="panel revenue-view"><h2>7 ngày gần nhất</h2>${revenueChart()}</section><section class="panel"><div class="panel-header"><h2>Lịch đã hoàn thành</h2></div>${bookingTable(sortedBookings().filter(x=>x.status==='Hoàn thành').reverse())}</section>`:page==='settings'?`<div class="page-heading"><div><div class="overline">KHÔNG GIAN TIỆM</div><h1>Cài đặt</h1><p>Thông tin không gian đang sử dụng.</p></div></div><section class="panel settings-panel"><h2>Thông tin tiệm</h2><div class="setting-row"><span>Tên tiệm</span><strong>${esc(state.user.tenant_name)}</strong></div><div class="setting-row"><span>Tài khoản</span><strong>${esc(state.user.email)}</strong></div><div class="setting-row"><span>Vai trò</span><strong>${state.user.role==='admin'?'Quản trị viên':'Nhân viên'}</strong></div><button class="secondary" data-action="logout">${icon('logout',17)} Đăng xuất</button></section>`:listPage();
+ let content=page==='overview'?dashboard():page==='revenue'?`<div class="page-heading"><div><div class="overline">BÁO CÁO</div><h1>Doanh thu</h1><p>Thống kê từ các lịch hẹn đã hoàn thành.</p></div></div><section class="panel revenue-view"><h2>7 ngày gần nhất</h2>${revenueChart()}</section><section class="panel"><div class="panel-header"><h2>Lịch đã hoàn thành</h2></div>${bookingTable(sortedBookings().filter(x=>x.status==='Hoàn thành').reverse())}</section>`:page==='settings'?settingsPage():listPage();
  $('#app').innerHTML=shell(content);
+ if(page==='settings')bindSettings();
 }
 function closeModal(){modal=null;$('#overlay-root').innerHTML='';document.body.classList.remove('modal-open')}
 function dialog(title,content,wide=false){
  $('#overlay-root').innerHTML=`<div class="overlay"><section class="dialog ${wide?'wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="dialog-head"><h2>${esc(title)}</h2><button class="icon-btn" data-action="close" aria-label="Đóng">${icon('close')}</button></div>${content}</section></div>`;
  document.body.classList.add('modal-open');
- requestAnimationFrame(()=>$('#overlay-root input, #overlay-root select, #overlay-root button')?.focus());
+ requestAnimationFrame(()=>($('#overlay-root input')||$('#overlay-root select')||$('#overlay-root button'))?.focus());
 }
 function field(label,name,value='',type='text',extra=''){
  return `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 }
-function selectField(label,name,options,value){
- return `<label class="field"><span>${label}</span><select name="${name}" required>${options.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
+function selectField(label,name,options,value,required=true){
+ return `<label class="field"><span>${label}</span><select name="${name}" ${required?'required':''}>${options.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
 }
 function textArea(label,name,value=''){return `<label class="field"><span>${label}</span><textarea name="${name}" maxlength="1000" rows="3">${esc(value)}</textarea></label>`}
 function editForm(kind,key){
@@ -208,7 +230,8 @@ function searchDialog(){
  $('#global-search').oninput=e=>{
  const q=e.target.value.trim().toLocaleLowerCase('vi');
  if(!q){$('#search-results').innerHTML='<p class="muted">Nhập từ khóa để tìm trong tiệm.</p>';return}
- const results=['customers','services','staff'].flatMap(k=>state[k].filter(x=>x.name.toLocaleLowerCase('vi').includes(q)).map(x=>({k,x}))).slice(0,15);
+ const kinds=['customers','services','staff'].includes(unlockedSection)?[unlockedSection]:[];
+ const results=kinds.flatMap(k=>state[k].filter(x=>x.name.toLocaleLowerCase('vi').includes(q)).map(x=>({k,x}))).slice(0,15);
  $('#search-results').innerHTML=results.map(({k,x})=>`<button class="result-item" data-edit="${k}" data-id="${x.id}"><span>${esc(x.name)}</span><small>${names[k]}</small></button>`).join('')||'<p class="muted">Không tìm thấy kết quả.</p>';
  };
 }
@@ -216,6 +239,92 @@ function notifications(){
  const rows=sortedBookings().filter(x=>x.status==='Chờ xác nhận'&&x.date>=state.today);
  const birthdays=birthdayReminders();
  dialog('Thông báo',`<div class="dialog-body"><h3>Sinh nhật khách hàng</h3>${birthdays.length?birthdays.map(birthdayItem).join(''):'<p>Không có sinh nhật trong 7 ngày tới.</p>'}<h3>Lịch chờ xác nhận</h3>${rows.length?rows.map(x=>`<button class="result-item" data-edit="bookings" data-id="${x.id}"><span><strong>${esc(lookup('customers',x.customerId).name)}</strong><small>${esc(lookup('services',x.serviceId).name)}</small></span><small>${formatDate(x.date)} · ${x.time}</small></button>`).join(''):'<p>Không có lịch đang chờ xác nhận.</p>'}</div>`);
+}
+function pinInput(label,name){
+ return field(label,name,'','password','required inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off"');
+}
+function pinDialog(section){
+ pendingNavigation=section;
+ if(!state.pinConfigured){setupPinDialog(section);return}
+ dialog('Mở khóa cho chủ tiệm',`<form id="pin-form" class="dialog-body"><p>Nhập PIN 6 số để truy cập ${esc(names[section]||'Cài đặt')}.</p>${pinInput('PIN chủ tiệm','pin')}<p class="form-error" role="alert"></p><div class="dialog-actions"><span class="spacer"></span><button type="button" class="secondary" data-action="close">Hủy</button><button class="primary" type="submit">Mở khóa</button></div><button type="button" class="text-btn" data-action="reset-pin">Quên PIN</button></form>`);
+ $('#pin-form').onsubmit=async e=>{
+  e.preventDefault();const f=e.currentTarget,b=Object.fromEntries(new FormData(f));const btn=f.querySelector('[type=submit]');btn.disabled=true;
+  try{const r=await api('pin/unlock','POST',{pin:b.pin,section});unlockToken=r.unlock;unlockedSection=section;pendingNavigation=null;await navTo(section)}
+  catch(err){f.querySelector('.form-error').textContent=err.message;btn.disabled=false}
+ };
+}
+function setupPinDialog(section='settings'){
+ pendingNavigation=section;
+ const demo=config?.demo&&state.user.id==='demo-workspace-admin';
+ dialog(state.pinConfigured?'Đặt lại PIN chủ tiệm':'Thiết lập PIN chủ tiệm',`<form id="setup-pin-form" class="dialog-body"><p>PIN gồm 6 chữ số. Xác thực lại tài khoản để thiết lập hoặc đặt lại PIN.</p><div class="fields">${demo?'':field('Mật khẩu tài khoản','password','','password','required autocomplete="current-password"')}${pinInput('PIN mới','pin')}${pinInput('Nhập lại PIN','confirm')}</div><p class="form-error" role="alert"></p><div class="dialog-actions"><span class="spacer"></span><button type="button" class="secondary" data-action="close">Hủy</button><button class="primary" type="submit">Lưu PIN</button></div></form>`);
+ $('#setup-pin-form').onsubmit=async e=>{
+  e.preventDefault();const f=e.currentTarget,b=Object.fromEntries(new FormData(f)),err=f.querySelector('.form-error'),btn=f.querySelector('[type=submit]');
+  if(b.pin!==b.confirm){err.textContent='Hai PIN chưa trùng nhau.';return}
+  btn.disabled=true;
+  try{
+   if(cloudConfig){
+    const d=await firebaseAuth('signInWithPassword',{email:state.user.email,password:b.password,returnSecureToken:true});
+    saveCloudSession({idToken:d.idToken,refreshToken:d.refreshToken,expires:Date.now()+Number(d.expiresIn)*1000});
+   }
+   await api('pin/set','POST',{pin:b.pin,...(!cloudConfig?{password:b.password||''}:{})});
+   state.pinConfigured=true;unlockToken='';unlockedSection='';
+   const r=await api('pin/unlock','POST',{pin:b.pin,section});
+   unlockToken=r.unlock;unlockedSection=section;pendingNavigation=null;await navTo(section);toast('Đã thiết lập PIN.');
+  }catch(error){err.textContent=error.message;btn.disabled=false}
+ };
+}
+function orderDialog(){
+ const opts=state.services.map(x=>[x.id,x.name+' · '+money(x.price)]);
+ if(!opts.length){dialog('Nhập đơn','<div class="dialog-body"><p>Chủ tiệm cần thêm dịch vụ trước khi nhận đơn.</p></div>');return}
+ const customers=[['','Khách mới'],...state.customers.map(x=>[x.id,x.name])];
+ const staff=[['','Tự phân công'],...state.staff.filter(x=>x.status==='Đang làm việc').map(x=>[x.id,x.name])];
+ dialog('Nhập đơn mới',`<form id="order-form" class="dialog-body"><div class="fields">
+ ${selectField('Nguồn đơn','source',[['direct','Khách tại tiệm'],['website','Đặt qua website']],'direct')}
+ ${selectField('Khách hàng','customerId',customers,'',false)}
+ <div id="new-customer-fields" class="fields">${field('Tên khách mới','name','','text','required maxlength="120"')}${field('Số điện thoại (có thể xin sau)','phone','','tel','maxlength="30"')}</div>
+ ${selectField('Dịch vụ','serviceId',opts,'')}${selectField('Nhân viên','staffId',staff,'',false)}
+ <div class="field-row">${field('Ngày','date',state.today,'date',`required min="${state.today}"`)}${field('Giờ','time','09:00','time','required')}</div>
+ ${textArea('Ghi chú (không bắt buộc)','notes')}</div><p class="form-error" role="alert"></p><div class="dialog-actions"><span class="spacer"></span><button type="button" class="secondary" data-action="close">Hủy</button><button class="primary" type="submit">Lưu đơn</button></div></form>`);
+ const form=$('#order-form');
+ form.elements.customerId.onchange=()=>{
+  const isNew=!form.elements.customerId.value;
+  $('#new-customer-fields').hidden=!isNew;form.elements.name.required=isNew;
+  form.elements.name.disabled=!isNew;form.elements.phone.disabled=!isNew;
+  $('#new-customer-fields').style.display=isNew?'flex':'none';
+ };
+ form.onsubmit=async e=>{
+  e.preventDefault();const b=Object.fromEntries(new FormData(form)),btn=form.querySelector('[type=submit]');btn.disabled=true;
+  try{await api('activity/orders','POST',b);closeModal();await refresh();toast('Đã lưu đơn.')}
+  catch(err){form.querySelector('.form-error').textContent=err.message;btn.disabled=false}
+ };
+}
+function orderDetail(id){
+ const b=state.bookings.find(x=>x.id===id);if(!b)return;
+ const c=lookup('customers',b.customerId),s=lookup('services',b.serviceId),staff=lookup('staff',b.staffId);
+ const next=({'Chờ xác nhận':['Đã xác nhận','Đã hủy'],'Đã xác nhận':['Hoàn thành','Đã hủy']})[b.status]||[];
+ dialog('Chi tiết đơn',`<div class="dialog-body"><div class="setting-row"><span>Khách</span><strong>${esc(c.name)}</strong></div><div class="setting-row"><span>Dịch vụ</span><strong>${esc(s.name)}</strong></div><div class="setting-row"><span>Thời gian</span><strong>${formatDate(b.date)} · ${esc(b.time)}</strong></div><div class="setting-row"><span>Nhân viên</span><strong>${esc(staff.name)}</strong></div><div class="setting-row"><span>Trạng thái</span>${badge(b.status)}</div>
+ ${c.needsPhone||c.needsBirthDate?'<button class="secondary" data-action="contact" data-id="'+c.id+'">Bổ sung thông tin</button>':''}
+ <div class="dialog-actions">${next.map(status=>`<button class="${status==='Đã hủy'?'danger-text':'primary'}" data-order-status="${esc(status)}" data-id="${b.id}">${esc(status)}</button>`).join('')}</div></div>`);
+}
+function contactDialog(id){
+ const c=state.customers.find(x=>x.id===id);if(!c)return;
+ dialog('Bổ sung thông tin',`<form id="contact-form" class="dialog-body"><p>Nhập thông tin khi khách đã đồng ý cung cấp.</p><div class="fields">${c.needsPhone?field('Số điện thoại','phone','','tel','maxlength="30"'):''}${c.needsBirthDate?field('Ngày sinh (không bắt buộc)','birthDate','','date',`min="0001-01-01" max="${state.today}"`):''}</div><p class="form-error" role="alert"></p><button class="primary" type="submit">Lưu thông tin</button></form>`);
+ $('#contact-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await api('activity/customers/'+id+'/contact','POST',Object.fromEntries(new FormData(f)));closeModal();await refresh();toast('Đã bổ sung số điện thoại.')}catch(err){f.querySelector('.form-error').textContent=err.message}};
+}
+function settingsPage(){
+ const url=location.origin+'/booking.html?shop='+encodeURIComponent(state.user.tenant_id);
+ return `<div class="page-heading"><div><div class="overline">CHỦ TIỆM</div><h1>Cài đặt</h1><p>Quản lý quyền truy cập và đặt lịch online.</p></div></div>
+ <section class="panel settings-panel"><h2>Thông tin tiệm</h2><div class="setting-row"><span>Tên tiệm</span><strong>${esc(state.user.tenant_name)}</strong></div><div class="setting-row"><span>Tài khoản chủ tiệm</span><strong>${esc(state.user.email)}</strong></div>
+ <div class="quick-links"><button class="secondary" data-action="reset-pin">Đổi PIN</button><button class="secondary" data-action="logout">${icon('logout',16)} Đăng xuất</button></div></section>
+ <section class="panel settings-panel"><h2>Đặt lịch website</h2><div class="setting-row"><span>Trạng thái</span><strong>${state.onlineEnabled?'Đang mở':'Đang tắt'}</strong></div><button class="secondary" data-action="toggle-online">${state.onlineEnabled?'Tắt đặt online':'Bật đặt online'}</button>
+ ${state.onlineEnabled?`<p><a href="${esc(url)}" target="_blank" rel="noopener">Mở trang đặt lịch của khách</a></p><button class="secondary" data-action="copy-link">Sao chép liên kết</button>`:''}</section>
+ <section class="panel settings-panel"><h2>Tài khoản nhân viên</h2><p>Nhân viên tạo tài khoản và xác minh email trước khi được thêm vào tiệm.</p>
+ ${(state.members||[]).filter(m=>m.role==='staff').map(m=>`<div class="setting-row"><span>${esc(m.email)}</span><button class="danger-text" data-action="remove-member" data-id="${esc(m.uid)}">Gỡ quyền</button></div>`).join('')}
+ ${cloudConfig?`<form id="invite-form"><div class="fields">${field('Email nhân viên','email','','email','required')}</div><p class="form-error" role="alert"></p><button class="primary" type="submit">Thêm nhân viên</button></form>`:'<p>Chế độ máy chủ cục bộ quản lý tài khoản bằng công cụ quản trị.</p>'}</section>`;
+}
+function bindSettings(){
+ const form=$('#invite-form');if(!form)return;
+ form.onsubmit=async e=>{e.preventDefault();try{await api('owner/members','POST',Object.fromEntries(new FormData(form)));await refresh();toast('Đã thêm nhân viên.')}catch(err){form.querySelector('.form-error').textContent=err.message}};
 }
 function renderLogin(message=''){
  $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Đăng nhập</h1><p>Truy cập không gian quản lý tiệm của bạn.</p><form id="login-form"><div class="fields">${field('Email','email','','email','required autocomplete="username"')}${field('Mật khẩu','password','','password','required autocomplete="current-password"')}</div><p class="form-error" role="alert">${esc(message)}</p><button class="primary full" type="submit">Đăng nhập</button></form>${cloudConfig?'<button class="secondary full demo-btn" data-action="register">Tạo tài khoản</button>':config?.demo?'<button class="secondary full demo-btn" data-action="demo">Mở không gian trải nghiệm</button>':''}</div></div>`;
@@ -234,33 +343,49 @@ function renderRegister(){
  };
 }
 function renderWorkspace(){
- $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Tạo không gian tiệm</h1><p>Tài khoản của bạn chưa có không gian SpaFlow.</p><form id="workspace-form"><div class="fields">${field('Tên tiệm','name','','text','required maxlength="120"')}</div><p class="form-error" role="alert"></p><button class="primary full" type="submit">Tạo không gian</button></form><button class="secondary full demo-btn" data-action="logout">Đăng xuất</button></div></div>`;
+ $('#app').innerHTML=`<div class="login-page"><div class="login-card"><div class="brand static-brand">${logo()}</div><h1>Tạo không gian tiệm</h1><p>Chủ tiệm có thể tạo không gian mới. Nếu bạn là nhân viên, vui lòng nhờ chủ tiệm thêm email của bạn trong Cài đặt rồi đăng nhập lại.</p><form id="workspace-form"><div class="fields">${field('Tên tiệm','name','','text','required maxlength="120"')}</div><p class="form-error" role="alert"></p><button class="primary full" type="submit">Tạo không gian</button></form><button class="secondary full demo-btn" data-action="logout">Đăng xuất</button></div></div>`;
  $('#workspace-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await api('workspace','POST',Object.fromEntries(new FormData(f)));await refresh()}catch(err){f.querySelector('.form-error').textContent=err.message}};
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button,[data-action].scrim');if(!el)return;
  try{
- if(el.dataset.nav){navTo(el.dataset.nav);return}
- if(el.dataset.create){editForm(el.dataset.create);return}
- if(el.dataset.edit){editForm(el.dataset.edit,el.dataset.id);return}
+ if(el.dataset.nav){await navTo(el.dataset.nav);return}
+ if(el.dataset.create){if(unlockedSection!==el.dataset.create){await navTo(el.dataset.create);return}editForm(el.dataset.create);return}
+ if(el.dataset.edit){if(unlockedSection!==el.dataset.edit){await navTo(el.dataset.edit);return}editForm(el.dataset.edit,el.dataset.id);return}
+ if(el.dataset.orderStatus){
+  const id=el.dataset.id,status=el.dataset.orderStatus;
+  dialog('Xác nhận trạng thái',`<div class="dialog-body"><p>Chuyển đơn sang “${esc(status)}”?</p><p class="form-error"></p><div class="dialog-actions"><button class="secondary" data-action="close">Hủy</button><button class="primary" id="confirm-status">Xác nhận</button></div></div>`);
+  $('#confirm-status').onclick=async()=>{try{await api('activity/orders/'+id+'/status','POST',{status});closeModal();await refresh();toast('Đã cập nhật trạng thái.')}catch(err){$('.form-error').textContent=err.message}};return;
+ }
  switch(el.dataset.action){
+ case 'new-order':orderDialog();break;
+ case 'order-detail':orderDetail(el.dataset.id);break;
+ case 'contact':contactDialog(el.dataset.id);break;
+ case 'reset-pin':setupPinDialog(pendingNavigation||unlockedSection||'settings');break;
+ case 'toggle-online':await api('owner/online','POST',{enabled:!state.onlineEnabled});await refresh();toast('Đã cập nhật đặt lịch online.');break;
+ case 'copy-link':await navigator.clipboard.writeText(location.origin+'/booking.html?shop='+encodeURIComponent(state.user.tenant_id));toast('Đã sao chép liên kết.');break;
+ case 'remove-member':{
+  const id=el.dataset.id;
+  dialog('Gỡ quyền nhân viên',`<div class="dialog-body"><p>Gỡ quyền truy cập của tài khoản này?</p><p class="form-error"></p><div class="dialog-actions"><button class="secondary" data-action="close">Hủy</button><button class="danger" id="confirm-remove">Gỡ quyền</button></div></div>`);
+  $('#confirm-remove').onclick=async()=>{try{await api('owner/members/'+encodeURIComponent(id),'DELETE');closeModal();await refresh();toast('Đã gỡ quyền.')}catch(err){$('.form-error').textContent=err.message}};break;
+ }
  case 'register':renderRegister();break;
  case 'login-screen':renderLogin();break;
- case 'close':closeModal();break;
+ case 'close':pendingNavigation=null;closeModal();break;
  case 'delete':deletePrompt();break;
  case 'menu':menuOpen=!menuOpen;render();break;
  case 'search':searchDialog();break;
  case 'notifications':notifications();break;
  case 'account':dialog('Tài khoản',`<div class="dialog-body"><div class="setting-row"><span>Người dùng</span><strong>${esc(state.user.name)}</strong></div><button class="secondary" data-action="logout">${icon('logout',16)} Đăng xuất</button></div>`);break;
  case 'help':dialog('Trợ giúp',`<div class="dialog-body"><p>Chọn mục ở thanh bên để quản lý lịch hẹn, khách hàng, dịch vụ và nhân sự. Doanh thu được tính từ các lịch có trạng thái Hoàn thành.</p><p>Để đặt lịch, hãy thêm khách hàng, dịch vụ và nhân viên trước.</p></div>`);break;
- case 'logout':await api('logout','POST');sessionStorage.setItem('spa-logged-out','yes');state=null;closeModal();renderLogin();break;
+ case 'logout':await api('logout','POST');sessionStorage.setItem('spa-logged-out','yes');state=null;unlockToken='';unlockedSection='';page='overview';history.replaceState(null,'','#overview');closeModal();renderLogin();break;
  case 'demo':await api('demo','POST');sessionStorage.removeItem('spa-logged-out');await refresh();break;
  }
  }catch(err){toast(err.message)}
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){closeModal();if(menuOpen){menuOpen=false;render()}}
- if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&state){e.preventDefault();searchDialog()}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&state&&unlockedSection){e.preventDefault();searchDialog()}
 });
 document.addEventListener('input',e=>{
  if(e.target.id==='list-search'){
@@ -273,7 +398,11 @@ setInterval(()=>{
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  if(today!==state.today){state.today=today;render()}
 },60000);
-function syncPage(){const p=location.hash.slice(1);page=[...nav.map(x=>x[0]),'settings'].includes(p)?p:'overview';filter='';dateFilter='';closeModal();if(state)render()}
+function syncPage(){
+ const raw=location.hash.slice(1),p=ownerSections.includes(raw)?raw:'overview';
+ if(!state){page='overview';return}
+ if(p!==page)navTo(p).catch(err=>toast(err.message));
+}
 window.addEventListener('popstate',syncPage);
 window.addEventListener('hashchange',syncPage);
 async function init(){
@@ -284,7 +413,7 @@ async function init(){
    if(r.ok){const d=await r.json();if(d.projectId==='tn-spa-bmt-667'&&d.apiKey)cloudConfig=d}
   }catch{}
   config=await api('config');
-  try{await refresh()}catch(e){
+  try{await refresh();syncPage()}catch(e){
    if(cloudConfig&&e.status===409){renderWorkspace();return}
    if(cloudConfig&&e.status===403){renderLogin(e.message);return}
    if(e.status!==401)throw e;
@@ -294,4 +423,3 @@ async function init(){
  }catch(e){$('#app').innerHTML=`<div class="loading">${esc(e.message)}</div>`}
 }
 init();
-import { upcomingBirthdays } from './birthdays.js';

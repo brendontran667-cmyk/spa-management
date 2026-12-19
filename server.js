@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { spaRoutes } from './local-routes.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -82,7 +83,7 @@ function validate(tenant,kind,b,recordId) {
     if(conflict) fail(409,'Nhân viên đã có lịch trong khoảng giờ này.');
   }
   const old=recordId?list(tenant,'bookings').find(x=>x.id===recordId):null;
-  return {customerId,serviceId,staffId,date,time,status,price:old?.serviceId===serviceId?old.price:service.price,notes:str(b.notes,'ghi chú',1000,false)};
+  return {customerId,serviceId,staffId,date,time,status,price:old?.serviceId===serviceId?old.price:service.price,notes:str(b.notes,'ghi chú',1000,false),source:old?.source||'direct'};
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
 export const server=http.createServer(async(req,res)=>{
@@ -114,32 +115,13 @@ export const server=http.createServer(async(req,res)=>{
         issue(res,user); return json(res,200,{ok:true});
       }
       const user=session(req);
+      if(await spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}))return;
       if(!user) fail(401,'Vui lòng đăng nhập.');
       if(path==='/api/logout' && req.method==='POST') {
         const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('spa_session='))?.slice(12);
         if(token) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(token));
         res.setHeader('Set-Cookie','spa_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(production?'; Secure':''));
         return json(res,200,{ok:true});
-      }
-      if(path==='/api/state' && req.method==='GET') {
-        return json(res,200,{user,today:localDate(),...Object.fromEntries(kinds.map(k=>[k,list(user.tenant_id,k)]))});
-      }
-      const match=path.match(/^\/api\/(customers|services|staff|bookings)(?:\/([a-f0-9-]+))?$/);
-      if(match && ['POST','PUT','DELETE'].includes(req.method)) {
-        const [,kind,key]=match, tenant=user.tenant_id;
-        if(user.role!=='admin') fail(403,'Chỉ quản trị viên được chỉnh sửa.');
-        if((req.method==='POST' && key)||(req.method!=='POST'&&!key)) fail(400,'Đường dẫn không hợp lệ.');
-        const existing=key?list(tenant,kind).find(x=>x.id===key):null;
-        if(key&&!existing) fail(404,'Không tìm thấy dữ liệu.');
-        if(req.method==='DELETE') {
-          const ref={customers:'customerId',services:'serviceId',staff:'staffId'}[kind];
-          if(ref && list(tenant,'bookings').some(x=>x[ref]===key)) fail(409,'Dữ liệu đã có lịch hẹn liên quan.');
-          db.prepare('DELETE FROM records WHERE tenant_id=? AND kind=? AND id=?').run(tenant,kind,key);
-          return json(res,200,{ok:true});
-        }
-        const data=validate(tenant,kind,await body(req),key);
-        if(key) db.prepare('UPDATE records SET data=? WHERE tenant_id=? AND kind=? AND id=?').run(JSON.stringify(data),tenant,kind,key);
-        return json(res,key?200:201,key?{id:key,...data}:insertRecord(db,tenant,kind,data));
       }
       fail(404,'Không tìm thấy chức năng.');
     }
@@ -149,6 +131,7 @@ export const server=http.createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':types[extname(file)]});
     res.end(req.method==='HEAD'?'':readFileSync(file));
   } catch(e) {
+    if(e.httpCode&&!e.code)e.code=e.httpCode;
     if(!e.code || typeof e.code!=='number') console.error(e);
     if(!res.headersSent) json(res,typeof e.code==='number'?e.code:500,{error:typeof e.code==='number'?e.message:'Có lỗi xảy ra. Vui lòng thử lại.'});
     else res.end();

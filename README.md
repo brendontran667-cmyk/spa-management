@@ -4,7 +4,9 @@
 
 ## Tính năng
 
-- Tổng quan lịch hẹn, khách hàng, nhân sự và doanh thu.
+- Hoạt động của tiệm dành cho chủ và nhân viên, tiếp nhận đơn trực tiếp và theo dõi đơn website.
+- Tự tạo hồ sơ từ tên khách khi nhập đơn. Số điện thoại và ngày sinh có thể bổ sung sau.
+- Các mục khách hàng, dịch vụ, nhân sự, lịch hẹn, doanh thu và cài đặt chỉ dành cho chủ tiệm, mở bằng PIN 6 số.
 - Thêm, sửa, xóa khách hàng, dịch vụ, nhân sự và lịch hẹn.
 - Kiểm tra trùng lịch nhân viên và bảo vệ dữ liệu đang được lịch hẹn tham chiếu.
 - Doanh thu tính theo giá lưu tại thời điểm đặt lịch và trạng thái hoàn thành.
@@ -41,7 +43,7 @@ ADMIN_EMAIL='admin@example.com' ADMIN_PASSWORD="$SPA_ADMIN_PASSWORD" \
 npm run tenant:create
 ```
 
-Chạy lại lệnh với tên và email khác để tạo tiệm tiếp theo. Các tài khoản hiện được tạo qua công cụ quản trị dòng lệnh. Vai trò nhân viên có quyền xem, quản trị viên có quyền chỉnh sửa. Chưa có giao diện cấp tài khoản nhân viên.
+Chạy lại lệnh với tên và email khác để tạo tiệm tiếp theo. Các tài khoản hiện được tạo qua công cụ quản trị dòng lệnh. Nhân viên có thể tiếp nhận đơn và bổ sung thông tin còn thiếu trong Hoạt động của tiệm. Chủ tiệm sử dụng PIN để mở các mục quản lý.
 
 ## Vận hành
 
@@ -59,7 +61,7 @@ Sao lưu SQLite bằng cơ chế backup của SQLite hoặc dừng ứng dụng 
 
 SpaFlow dùng chung dự án Firebase `tn-spa-bmt-667` của Family Box, với Hosting site riêng
 `spaflow-tn-spa-bmt-667`, Cloud Function `spaflowApi` và codebase `spaflow`.
-Dữ liệu nằm trong `spaflowTenants` và `spaflowMembers` ở Firestore mặc định.
+Dữ liệu nằm trong `spaflowTenants`, `spaflowMembers` và các bộ sưu tập bảo mật riêng của SpaFlow ở Firestore mặc định.
 API xác minh Firebase ID token và quyền thành viên. Trình duyệt không truy cập trực tiếp
 Firestore. Không triển khai hoặc thay đổi Firestore Rules, Auth hay Hosting mặc định của Family Box.
 
@@ -93,3 +95,11 @@ Hồ sơ khách hàng có trường ngày sinh đầy đủ và có thể bỏ t
 và biểu tượng thông báo hiển thị khách có sinh nhật hôm nay hoặc trong 7 ngày tới,
 theo múi giờ Việt Nam. Ngày 29/02 được nhắc vào 28/02 trong năm không nhuận.
 Thông báo chỉ hiển thị trong ứng dụng. Hệ thống chưa tự gửi email hoặc tin nhắn chúc mừng.
+
+## Tiếp nhận đơn và quyền chủ tiệm
+
+- Chủ tiệm thiết lập PIN 6 số khi mở một mục quản lý lần đầu, bằng cách xác thực lại mật khẩu. Mỗi lần chuyển sang mục quản lý khác đều cần nhập PIN. PIN được băm trên máy chủ, có giới hạn thử sai và phiên mở khóa hết hạn sau 10 phút.
+- Tại Hoạt động của tiệm, chọn Nhập đơn mới, chọn nguồn trực tiếp hoặc website, dịch vụ và thời gian. Chọn khách có sẵn hoặc nhập tên để tạo hồ sơ. Có thể bổ sung số điện thoại và ngày sinh sau.
+- Trong Cài đặt, bật đặt lịch online và sao chép liên kết gửi cho khách. Đơn website ở trạng thái chờ xác nhận. Tiệm cần có dịch vụ và nhân viên đang làm việc.
+- Để cấp quyền nhân viên trên Firebase, nhân viên đăng ký và xác minh email trước. Chủ tiệm nhập email đó trong Cài đặt. Nhân viên chỉ sử dụng Hoạt động của tiệm.
+- Khi chạy SQLite cục bộ, có thể tạo nhân viên bằng `node scripts/create-staff.js` với các biến `OWNER_EMAIL`, `STAFF_EMAIL`, `STAFF_NAME` và `STAFF_PASSWORD` (tối thiểu 12 ký tự).

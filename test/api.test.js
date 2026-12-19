@@ -3,51 +3,73 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 const dir=mkdtempSync(join(tmpdir(),'spaflow-test-'));
 process.env.NODE_ENV='test';
 process.env.DATABASE_PATH=join(dir,'test.sqlite');
 const {server}=await import('../server.js');
-const {openDatabase,createTenant,localDate}=await import('../database.js');
+const {openDatabase,createTenant,localDate,hashPassword,id}=await import('../database.js');
 
-test('tenant isolation, booking validation and CRUD',async()=>{
+test('owner PIN, activity orders, online booking and tenant isolation',async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
-  const db=openDatabase();
-  const passwordA=randomBytes(24).toString('hex'), passwordB=randomBytes(24).toString('hex');
-  createTenant(db,{name:'Tiệm A',email:'a@example.invalid',password:passwordA,adminName:'Admin A'});
+  const db=openDatabase(),passwordA=randomBytes(24).toString('hex'),passwordB=randomBytes(24).toString('hex');
+  const pin=String(randomInt(100000,1000000));
+  const tenant=createTenant(db,{name:'Tiệm A',email:'a@example.invalid',password:passwordA,adminName:'Admin A'});
   createTenant(db,{name:'Tiệm B',email:'b@example.invalid',password:passwordB,adminName:'Admin B'});
-  async function request(path,method='GET',body,cookie){
-    const res=await fetch(base+'/api/'+path,{method,headers:{...(method==='GET'?{}:{'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{})},...(method==='GET'?{}:{body:JSON.stringify(body||{})})});
+  db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(id(),tenant,'staff@example.invalid',hashPassword(passwordA),'Nhân viên','staff');
+  async function request(path,method='GET',body,cookie,unlock){
+    const res=await fetch(base+'/api/'+path,{method,headers:{...(method==='GET'?{}:{'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{}),...(unlock?{'X-SpaFlow-Unlock':unlock}:{})},...(method==='GET'?{}:{body:JSON.stringify(body||{})})});
     return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]};
   }
   try{
     assert.equal((await request('state')).status,401);
     const a=(await request('login','POST',{email:'a@example.invalid',password:passwordA})).cookie;
     const b=(await request('login','POST',{email:'b@example.invalid',password:passwordB})).cookie;
-    assert.ok(a&&b);
-    const customer=(await request('customers','POST',{name:'Khách A',phone:'0901234567',birthDate:'1995-06-12'},a)).data;
-    assert.equal(customer.birthDate,'1995-06-12');
-    assert.equal((await request('customers','POST',{name:'Ngày sai',birthDate:'2001-02-29'},a)).status,400);
-    assert.equal((await request('customers','POST',{name:'Ngày tương lai',birthDate:'9999-01-01'},a)).status,400);
-    const service=(await request('services','POST',{name:'Massage',category:'Massage',duration:60,price:300000},a)).data;
-    const staff=(await request('staff','POST',{name:'Mai',specialty:'Massage',status:'Đang làm việc'},a)).data;
-    const booking={customerId:customer.id,serviceId:service.id,staffId:staff.id,date:localDate(),time:'10:00',status:'Đã xác nhận'};
-    assert.equal((await request('bookings','POST',booking,a)).status,201);
-    assert.equal((await request('bookings','POST',{...booking,time:'10:30'},a)).status,409);
-    assert.equal((await request('bookings','POST',booking,b)).status,400);
-    assert.equal((await request('customers/'+customer.id,'PUT',{name:'Changed'},b)).status,404);
-    assert.equal((await request('customers/'+customer.id,'DELETE',{},a)).status,409);
+    const staff=(await request('login','POST',{email:'staff@example.invalid',password:passwordA})).cookie;
+    assert.ok(a&&b&&staff);
+    assert.equal((await request('pin/set','POST',{pin,password:passwordA},staff)).status,403);
+    assert.equal((await request('pin/set','POST',{pin,password:'incorrect'},a)).status,401);
+    assert.equal((await request('pin/set','POST',{pin,password:passwordA},a)).status,200);
+    assert.equal((await request('pin/unlock','POST',{pin,section:'customers'},staff)).status,403);
+    assert.equal((await request('customers','POST',{name:'Blocked'},a)).status,423);
+    const unlock=async section=>(await request('pin/unlock','POST',{pin,section},a)).data.unlock;
+    const customersKey=await unlock('customers'),servicesKey=await unlock('services'),staffKey=await unlock('staff'),settingsKey=await unlock('settings');
+    assert.ok(customersKey&&servicesKey&&staffKey&&settingsKey);
+    assert.equal((await request('services','POST',{name:'Blocked'},a,customersKey)).status,423);
+    assert.equal((await request('owner/state?section=customers','GET',null,staff,customersKey)).status,403);
+    assert.equal((await request('owner/state?section=customers','GET',null,b,customersKey)).status,423);
+    const service=(await request('services','POST',{name:'Massage',category:'Massage',duration:60,price:300000},a,servicesKey)).data;
+    const employee=(await request('staff','POST',{name:'Mai',specialty:'Massage',status:'Đang làm việc'},a,staffKey)).data;
+    assert.ok(service.id&&employee.id);
+    const order={source:'direct',name:'Khách mới',serviceId:service.id,staffId:employee.id,date:localDate(),time:'10:00'};
+    const created=await request('activity/orders','POST',order,staff);
+    assert.equal(created.status,201);
+    assert.equal((await request('activity/orders','POST',{...order,time:'10:30'},staff)).status,409);
+    assert.equal((await request('activity/orders','POST',order,b)).status,400);
+    const activity=(await request('state','GET',null,staff)).data;
+    assert.equal(activity.customers[0].name,'Khách mới');
+    assert.equal(activity.customers[0].needsPhone,true);
+    assert.equal(activity.customers[0].phone,undefined);
+    assert.equal(activity.bookings[0].price,undefined);
+    assert.equal((await request('activity/customers/'+activity.customers[0].id+'/contact','POST',{phone:'0901234567'},staff)).status,200);
+    assert.equal((await request('activity/orders/'+created.data.id+'/status','POST',{status:'Hoàn thành'},staff)).status,200);
+    assert.equal((await request('public/shops/'+tenant)).status,404);
+    assert.equal((await request('owner/online','POST',{enabled:true},a,settingsKey)).status,200);
+    assert.equal((await request('public/shops/'+tenant)).data.services[0].name,'Massage');
+    assert.equal((await request('public/book','POST',{tenant,name:'Khách online',serviceId:service.id,date:localDate(1),time:'12:00'})).status,201);
+    const full=(await request('owner/state?section=customers','GET',null,a,customersKey)).data.customers;
+    assert.equal(full.length,2);assert.equal(full.find(c=>c.name==='Khách mới').phone,'0901234567');
     assert.equal((await request('state','GET',null,b)).data.customers.length,0);
-    assert.equal((await request('customers/'+customer.id,'PUT',{name:'Khách mới'},a)).status,200);
-    assert.equal((await request('state','GET',null,a)).data.customers[0].birthDate,'1995-06-12');
-    assert.equal((await request('customers/'+customer.id,'PUT',{name:'Khách mới',birthDate:''},a)).data.birthDate,'');
+    assert.equal((await request('pin/set','POST',{pin:String(randomInt(100000,1000000)),password:passwordA},a)).status,200);
+    assert.equal((await request('owner/state?section=customers','GET',null,a,customersKey)).status,423);
+    const wrong='bad';
+    for(let i=0;i<5;i++)assert.equal((await request('pin/unlock','POST',{pin:wrong,section:'customers'},a)).status,403);
+    assert.equal((await request('pin/unlock','POST',{pin:wrong,section:'customers'},a)).status,429);
     assert.equal((await request('logout','POST',{},a)).status,200);
     assert.equal((await request('state','GET',null,a)).status,401);
   }finally{
-    db.close();
-    await new Promise(resolve=>server.close(resolve));
-    rmSync(dir,{recursive:true,force:true});
+    db.close();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});
   }
 });
