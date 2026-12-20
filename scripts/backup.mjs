@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { backupKey, seal, openBackup, collectBackup, restoreBackup } from '../functions/backup.js';
 const [action,project,file]=process.argv.slice(2);
 if(!['export','restore','verify'].includes(action)||!project||!file)throw Error('Usage: backup.mjs export|restore|verify PROJECT FILE');
-if(action==='restore'&&(!project.startsWith('demo-')||!process.env.FIRESTORE_EMULATOR_HOST))throw Error('Restore is emulator-only');
+if(action!=='verify'&&(!/^demo-[a-z0-9-]+$/.test(project)||!/^((127\.0\.0\.1)|(localhost)):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||'')))throw Error('Direct export and restore are emulator-only');
 const key=backupKey(process.env.SPAFLOW_BACKUP_KEY);
 if(action==='verify'){
  const archive=openBackup(readFileSync(file),key);

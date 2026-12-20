@@ -1,3 +1,5 @@
+import { collectBackup, seal, backupKey } from './backup.js';
+import { createBackupHandler } from './backup-endpoint.js';
 import { customerIndex, nameKey, birthdayKeys, uniqueDocs, bookingCustomers, migrateDirectory } from './directory.js';
 import { reserve, roomList } from './scheduling.js';
 import { cashEntry, cashTotals, requestKey, fingerprint, salaryAdjustment, vnDay } from './finance.js';
@@ -674,3 +676,15 @@ export const syncFamilyOrders=onSchedule({
 });
 export const indexCustomers=onSchedule({schedule:'every 1 minutes',region:'asia-southeast1',timeoutSeconds:120,maxInstances:1},
  async()=>migrateDirectory(db,FieldPath));
+
+// The invoker is restricted to the deployment identity on this service only.
+// The additional signed request is required before any Firestore read.
+export const spaflowBackup=onRequest({
+  region:'asia-southeast1', maxInstances:1, concurrency:1, timeoutSeconds:540,
+  memory:'1GiB', secrets:['SPAFLOW_BACKUP_KEY'],
+  invoker:['github-firebase-deployer@tn-spa-bmt-667.iam.gserviceaccount.com']
+},createBackupHandler({
+  collect:()=>collectBackup(db), encrypt:seal,
+  getKey:()=>backupKey(process.env.SPAFLOW_BACKUP_KEY),
+  report:event=>console.error(JSON.stringify({event}))
+}));

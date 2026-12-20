@@ -236,3 +236,22 @@ Thử khôi phục chạy trên Firestore Emulator với mã dự án `demo-*`. 
 ### Phát hành cùng Family Box
 
 Kho SpaFlow chạy kiểm thử khi đẩy mã. Khi kho chưa có secret triển khai riêng, cập nhật tệp `.github/spaflow-release` trong kho Family Box bằng SHA đầy đủ của bản SpaFlow đã qua kiểm thử. Workflow Family Box dùng tài khoản dịch vụ Firebase của dự án chung để sao lưu và phát hành SpaFlow. Chỉ bật `SPAFLOW_DEPLOY_ENABLED=true` tại kho SpaFlow khi kho này đã có secret `FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667` hợp lệ. Tránh chạy đồng thời hai quy trình phát hành.
+
+### Sao lưu riêng SpaFlow
+
+Quy trình dùng hàm `spaflowBackup` ở `asia-southeast1`. Cloud Run IAM giới hạn
+quyền gọi cho tài khoản triển khai, và yêu cầu còn phải có chữ ký HMAC bằng
+`SPAFLOW_BACKUP_KEY`. Hàm chỉ đọc các collection SpaFlow được liệt kê trong
+`functions/backup.js`, mã hóa trước khi trả dữ liệu qua HTTPS. GitHub Actions
+xác minh, lưu vào bucket riêng và tải lại để kiểm tra. Tài khoản GitHub không
+cần quyền đọc Firestore.
+
+Giới hạn bản sao tải qua hàm là 24 MiB. Khi vượt giới hạn, quy trình báo lỗi
+và cần chuyển sang cơ chế xuất theo phần. Khôi phục bằng công cụ hiện tại chỉ
+được phép trên Firestore Emulator cục bộ với project `demo-*`. Khi xoay khóa
+sao lưu, cần triển khai lại hàm và giữ phiên bản khóa cũ để đọc các bản cũ.
+
+Cảnh báo theo nhật ký cần quản trị viên tạo chính sách một lần bằng
+`scripts/setup-monitoring.sh`. Để nhận thông báo ngoài Cloud Monitoring, cấu
+hình `SPAFLOW_NOTIFICATION_CHANNELS` với tên tài nguyên kênh hiện có trước khi
+tạo chính sách. Script giữ nguyên chính sách đã tồn tại.
