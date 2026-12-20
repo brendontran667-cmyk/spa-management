@@ -2,7 +2,11 @@
 set -euo pipefail
 project=tn-spa-bmt-667
 envfile=functions/.env.tn-spa-bmt-667
-trap 'rm -f "$envfile"' EXIT
+manifest=functions/functions.yaml
+trap 'rm -f "$envfile" "$manifest"' EXIT
+# Use the SDK-generated static manifest. SpaFlow declares no Firebase Extensions.
+(cd functions && FUNCTIONS_MANIFEST_OUTPUT_PATH="$PWD/functions.yaml" ./node_modules/.bin/firebase-functions)
+node scripts/generate-functions-manifest.cjs
 probe="$(openssl rand -hex 32)"
 echo "::add-mask::$probe"
 printf 'SPAFLOW_NETWORK_PROBE=%s\nSPAFLOW_DIRECT_IP_VERIFIED=false\n' "$probe" > "$envfile"
