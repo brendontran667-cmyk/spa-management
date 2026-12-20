@@ -1,4 +1,5 @@
 import { collectBackup, seal, backupKey } from './backup.js';
+import { validateBranding } from './branding.js';
 import { createBackupHandler } from './backup-endpoint.js';
 import { customerIndex, nameKey, birthdayKeys, uniqueDocs, bookingCustomers, migrateDirectory } from './directory.js';
 import { reserve, roomList } from './scheduling.js';
@@ -171,13 +172,21 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     }
     if(path==='/api/version'&&req.method==='GET')return res.json({version:releaseVersion});
     if(path==='/api/config'&&req.method==='GET')return res.json({demo:false,today:today(),firebase:true});
+    const publicLogo=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)\/logo$/);
+    if(publicLogo&&req.method==='GET'){
+      const tenant=publicLogo[1];if(!uuidPattern.test(tenant))fail(404,'Không tìm thấy tiệm.');
+      const shop=await tenantRef(tenant).get();
+      if(!shop.exists||!shop.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
+      const brand=await tenantRef(tenant).collection('branding').doc('current').get();
+      return res.json({logo:brand.data()?.logo||null,version:brand.data()?.version||null});
+    }
     const publicShop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
     if(publicShop&&req.method==='GET'){
       const tenant=publicShop[1];if(!uuidPattern.test(tenant))fail(404,'Không tìm thấy tiệm.');
       const t=await tenantRef(tenant).get();
       if(!t.exists||!t.data().onlineEnabled)fail(404,'Tiệm chưa mở đặt lịch online.');
       const rs=await tenantRef(tenant).collection('records').where('kind','==','services').get();
-      return res.json({name:t.data().name,today:today(),services:rs.docs.map(d=>({id:d.id,name:d.data().data.name,duration:d.data().data.duration,price:d.data().data.price}))});
+      return res.json({name:t.data().name,brandVersion:t.data().brandVersion||null,today:today(),services:rs.docs.map(d=>({id:d.id,name:d.data().data.name,duration:d.data().data.duration,price:d.data().data.price}))});
     }
     if(path==='/api/public/book'&&req.method==='POST'){
       const tenant=str(req.body?.tenant,'tiệm');
@@ -217,6 +226,27 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     const m=await member.get();
     if(!m.exists)fail(409,'Tài khoản chưa có không gian tiệm.');
     const {tenant,role}=m.data(),t=tenantRef(tenant),records=t.collection('records'),security=securityRef(tenant);
+    if(path==='/api/brand/logo'&&req.method==='GET'){
+      const brand=await t.collection('branding').doc('current').get();
+      return res.json({logo:brand.data()?.logo||null,version:brand.data()?.version||null});
+    }
+    if(path==='/api/owner/branding'&&req.method==='POST'){
+      if(role!=='admin')fail(403,'Chỉ chủ tiệm được thay đổi.');
+      await requireUnlock(req,user,tenant,'settings');
+      const change=validateBranding(req.body);
+      await db.runTransaction(async tx=>{
+        const [shop,memberSnap]=await Promise.all([tx.get(t),tx.get(member)]);
+        if(!shop.exists||!memberSnap.exists||memberSnap.data().tenant!==tenant||memberSnap.data().role!=='admin')fail(403,'Không có quyền.');
+        const updates={name:change.name,revision:FieldValue.increment(1)};
+        if(Object.hasOwn(change,'logo')){
+          const ref=t.collection('branding').doc('current');
+          if(change.logo){const version=randomUUID();tx.set(ref,{logo:change.logo,version});updates.brandVersion=version;}
+          else{tx.delete(ref);updates.brandVersion=null;}
+        }
+        tx.update(t,updates);
+      });
+      return res.json({ok:true});
+    }
     if(path==='/api/sync'&&req.method==='GET'){
       const since=Number(req.query.since);
       const revision=req.query.wait==='1'&&Number.isSafeInteger(since)&&since>=0
@@ -243,7 +273,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
       const {ts,ss}=all;const data=all.all;
       const external=await familyAccess(tenant,ts.data())?await t.collection('familyBoxOrders').where('day','>=',today()).where('day','<=',end.toISOString().slice(0,10)).get():{docs:[]};
       const familyBoxActivity=external.docs.map(d=>d.data()).filter(x=>!x.detached).map(({id,source,day,hour,customerName,service,status})=>({id,source,day,hour,customerName,service,status}));
-      return res.json({familyBoxActivity,user:{id:user.uid,name:user.name||user.email,email:user.email,role,permissions:role==='admin'?{}:staffPermissions(m.data()),tenant_id:tenant,tenant_name:ts.data().name},syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,rooms:shopRooms(ts.data()),directoryReady:!!ts.data().directoryReady,...activityProjection(data,today()),deviceAlerts:role==='admin'?deviceAlerts(data):null,workforce:{...selfProjection(data,user.email,today()),...deviceSelf(data,{uid:user.uid,email:user.email})}});
+      return res.json({familyBoxActivity,user:{id:user.uid,name:user.name||user.email,email:user.email,role,permissions:role==='admin'?{}:staffPermissions(m.data()),tenant_id:tenant,tenant_name:ts.data().name},brandVersion:ts.data().brandVersion||null,syncRevision:ts.data().revision||0,today:today(),pinConfigured:ss.exists,onlineEnabled:!!ts.data().onlineEnabled,rooms:shopRooms(ts.data()),directoryReady:!!ts.data().directoryReady,...activityProjection(data,today()),deviceAlerts:role==='admin'?deviceAlerts(data):null,workforce:{...selfProjection(data,user.email,today()),...deviceSelf(data,{uid:user.uid,email:user.email})}});
     }
     if(path==='/api/pin/set'&&req.method==='POST'){
       if(role!=='admin')fail(403,'Chỉ chủ tiệm được đặt PIN.');

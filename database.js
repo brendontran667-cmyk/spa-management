@@ -29,6 +29,7 @@ export function openDatabase(path = process.env.DATABASE_PATH || './data/spa.sql
     CREATE TABLE IF NOT EXISTS unlocks(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), tenant_id TEXT NOT NULL REFERENCES tenants(id), section TEXT NOT NULL, version INTEGER NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tenant_network(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), ip_hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tenant_options(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), online_enabled INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS tenant_branding(tenant_id TEXT PRIMARY KEY REFERENCES tenants(id), logo TEXT NOT NULL, version TEXT NOT NULL);
   `);
   db.exec('CREATE TABLE IF NOT EXISTS tenant_revisions(tenant_id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0)');
   for(const [table,column] of [['records','tenant_id'],['tenant_network','tenant_id'],['tenant_options','tenant_id'],['tenant_security','tenant_id'],['users','tenant_id']]){

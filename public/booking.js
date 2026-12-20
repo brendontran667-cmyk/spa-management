@@ -1,6 +1,20 @@
 const shop=new URLSearchParams(location.search).get('shop')||'';
 const form=document.querySelector('#public-booking'),intro=document.querySelector('#booking-intro'),message=document.querySelector('#booking-message');
 let serviceSignature='';
+let logoVersion=null,logoRequest=0;
+async function updateBrand(d){
+ document.querySelector('#shop-name').textContent='Đặt lịch · '+d.name;
+ const img=document.querySelector('#shop-logo'),version=d.brandVersion||null;
+ if(!version){logoVersion=null;logoRequest++;img.hidden=true;img.removeAttribute('src');return}
+ if(logoVersion===version)return;
+ const request=++logoRequest;
+ try{
+  const r=await fetch('/api/public/shops/'+encodeURIComponent(shop)+'/logo',{cache:'no-store'});
+  const b=await r.json();
+  if(request!==logoRequest||!r.ok||b.version!==version||!b.logo)return;
+  img.src=b.logo;img.hidden=false;logoVersion=version;
+ }catch{/* Retry on the next refresh. */}
+}
 const requestId=crypto.randomUUID();
 function updateServices(services){
  const signature=JSON.stringify(services);
@@ -17,7 +31,7 @@ async function syncBooking(){
  try{
   const r=await fetch('/api/public/shops/'+shop,{cache:'no-store'}),d=await r.json();
   if(!r.ok){form.hidden=true;intro.textContent=d.error||'Tiệm chưa mở đặt lịch.';return}
-  document.querySelector('#shop-name').textContent='Đặt lịch · '+d.name;
+  await updateBrand(d);
   updateServices(d.services);
   if(!d.services.length){form.hidden=true;intro.textContent='Tiệm chưa mở dịch vụ đặt online.'}
  }catch{/* Retry after reconnecting. */}
@@ -27,7 +41,7 @@ async function init(){
   if(!/^[a-f0-9-]{36}$/.test(shop))throw new Error('Liên kết đặt lịch không hợp lệ.');
   const r=await fetch('/api/public/shops/'+shop),d=await r.json();
   if(!r.ok)throw new Error(d.error||'Tiệm chưa mở đặt lịch.');
-  document.querySelector('#shop-name').textContent='Đặt lịch · '+d.name;
+  await updateBrand(d);
   intro.textContent='Gửi yêu cầu để tiệm xác nhận lịch hẹn của bạn.';
   updateServices(d.services);
   if(!d.services.length){intro.textContent='Tiệm chưa mở dịch vụ đặt online.';return}
