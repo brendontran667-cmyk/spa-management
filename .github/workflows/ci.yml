@@ -26,8 +26,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - run: npm ci
       - run: npm ci --prefix functions
-      - run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'
+      - env:
+          SPAFLOW_UI_TEST: '1'
+          CHROME_BIN: /usr/bin/google-chrome
+          SPAFLOW_LOAD_TEST: '1'
+        run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'
   deploy:
     needs: [test, emulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SPAFLOW_DEPLOY_ENABLED == 'true'
@@ -61,16 +66,18 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 }}
           project_id: tn-spa-bmt-667
       - uses: google-github-actions/setup-gcloud@v2
-      - name: Giữ cấu hình mạng hiện tại
-        run: |
-          proxies="$(gcloud functions describe spaflowApi --gen2 --region=asia-southeast1 --project=tn-spa-bmt-667 --format='value(serviceConfig.environmentVariables.SPAFLOW_TRUSTED_PROXY_IPS)')"
-          if [ -n "$proxies" ]; then
-            printf 'SPAFLOW_TRUSTED_PROXY_IPS=%s\n' "$proxies" > functions/.env.tn-spa-bmt-667
-          else
-            echo "::warning::Chưa có cấu hình proxy xác minh. Chấm công mạng sẽ từ chối cho tới khi cấu hình được xác minh."
-          fi
-      - name: Triển khai SpaFlow
+      - name: Sao lưu dữ liệu SpaFlow trước triển khai
         run: |
           npm ci --prefix functions
-          npm run build:release
-          npx --yes firebase-tools@14 deploy --project tn-spa-bmt-667 --only functions:spaflow,hosting --non-interactive
+          bash scripts/backup-cloud.sh
+      - name: Kiểm tra mạng và triển khai SpaFlow
+        run: bash scripts/deploy-firebase.sh
+      - name: Cấu hình cảnh báo vận hành
+        continue-on-error: true
+        env:
+          SPAFLOW_NOTIFICATION_CHANNELS: ${{ vars.SPAFLOW_NOTIFICATION_CHANNELS }}
+        run: |
+          if ! bash scripts/setup-monitoring.sh; then
+            echo "::warning::Không thể cấu hình Cloud Monitoring. Kiểm tra quyền Monitoring Alert Policy Editor."
+            exit 1
+          fi

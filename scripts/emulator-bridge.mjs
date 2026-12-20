@@ -5,5 +5,7 @@ const express=require('express');
 if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Firestore emulator required');
 const app=express();
 app.use(express.json());
+app.get('/__/firebase/init.json',(_req,res)=>res.json({projectId:'tn-spa-bmt-667',apiKey:'fake'}));
+app.use(express.static(new URL('../public',import.meta.url).pathname));
 app.use((req,res)=>spaflowApi(req,res));
 app.listen(15001,'127.0.0.1');

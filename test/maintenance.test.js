@@ -15,8 +15,9 @@ test('completed status protects closed payroll',()=>{
  a.payroll=[];const p=statusCorrection(a,a.bookings[0],'Đã hủy','2026-12-19',true);
  assert.equal(p.next.status,'Đã hủy');assert.equal(p.remove.length,1);
 });
-test('direct network detection rejects unconfigured or proxy addresses',()=>{
- assert.equal(directIp('192.0.2.1, 203.0.113.1','203.0.113.1'),'');
- assert.equal(directIp('198.51.100.9, 192.0.2.1','203.0.113.1'),'192.0.2.1');
+test('direct network detection requires verified ingress and rejects malformed chains',()=>{
+ assert.equal(directIp('192.0.2.1, 203.0.113.1',false),'');
+ assert.equal(directIp('198.51.100.9, 192.0.2.1',true),'192.0.2.1');
+ assert.equal(directIp('bad, 192.0.2.1',true),'');
  assert.equal(directIp('192.0.2.1',''),'');
 });

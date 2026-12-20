@@ -12,5 +12,8 @@
     "test": "node --test test/*.test.js",
     "tenant:create": "node scripts/create-tenant.js",
     "build:release": "node scripts/build-release.js"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }

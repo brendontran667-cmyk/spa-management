@@ -7,4 +7,8 @@ for attempt in $(seq 1 30); do
   if curl -s http://127.0.0.1:15001/api/version >/dev/null; then break; fi
   sleep 1
 done
-node scripts/emulator-smoke.cjs
+if [[ "${SPAFLOW_UI_ONLY:-0}" != 1 ]]; then node scripts/emulator-smoke.cjs; fi
+
+if [[ "${SPAFLOW_LOAD_TEST:-0}" == 1 ]]; then node scripts/load-emulator.cjs; fi
+
+if [[ "${SPAFLOW_UI_TEST:-0}" == 1 ]]; then node scripts/ui-smoke.cjs; fi

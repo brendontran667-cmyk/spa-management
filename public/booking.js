@@ -1,6 +1,7 @@
 const shop=new URLSearchParams(location.search).get('shop')||'';
 const form=document.querySelector('#public-booking'),intro=document.querySelector('#booking-intro'),message=document.querySelector('#booking-message');
 let serviceSignature='';
+const requestId=crypto.randomUUID();
 function updateServices(services){
  const signature=JSON.stringify(services);
  if(signature===serviceSignature)return;
@@ -36,7 +37,7 @@ async function init(){
 form.onsubmit=async e=>{
  e.preventDefault();const btn=form.querySelector('[type=submit]');btn.disabled=true;message.textContent='';
  try{
-  const data={...Object.fromEntries(new FormData(form)),tenant:shop};
+  const data={...Object.fromEntries(new FormData(form)),tenant:shop,requestId};
   const r=await fetch('/api/public/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const d=await r.json();if(!r.ok)throw new Error(d.error||'Không thể gửi yêu cầu.');
   form.hidden=true;intro.textContent='Đã gửi yêu cầu. Tiệm sẽ kiểm tra và xác nhận lịch hẹn.';

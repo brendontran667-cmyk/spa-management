@@ -15,7 +15,9 @@ export function staffFields(b){
  if(type==='fulltime'&&(!time.test(start)||!time.test(end)||start>=end))fail(400,'Cần giờ bắt đầu và kết thúc cùng ngày cho KTV toàn thời gian.');
  const email=String(b.accountEmail||'').trim().toLowerCase();
  if(email&&(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))fail(400,'Email liên kết không hợp lệ.');
- return {employmentType:type,baseSalary:type==='fulltime'?salary:0,shiftStart:type==='fulltime'?start:'',shiftEnd:type==='fulltime'?end:'',accountEmail:email};
+ const workStart=b.workStart||'08:00',workEnd=b.workEnd||'22:00';
+ if(type==='casual'&&(!time.test(workStart)||!time.test(workEnd)||workStart>=workEnd))fail(400,'Ca thời vụ phải bắt đầu và kết thúc cùng ngày.');
+ return {employmentType:type,baseSalary:type==='fulltime'?salary:0,shiftStart:type==='fulltime'?start:'',shiftEnd:type==='fulltime'?end:'',workStart:type==='casual'?workStart:'',workEnd:type==='casual'?workEnd:'',accountEmail:email};
 }
 export function earningFor(booking,all,date){
  const id='earning_'+booking.id;
@@ -55,14 +57,18 @@ export function makePayroll(staff,month,all,today,confirmedBase){
  if(!Number.isSafeInteger(base)||base<0||base>1000000000)fail(409,'Chưa có mức lương lịch sử cho tháng này. Chủ tiệm cần xác nhận mức lương khi chốt.');
  const entries=all.earnings.filter(x=>x.staffId===staff.id&&x.month===month&&x.employmentType==='fulltime');
  const commission=entries.reduce((n,x)=>n+x.commission,0);
- return {id:'payroll_'+staff.id+'_'+month,staffId:staff.id,month,baseSalary:base,commission,total:base+commission,earningIds:entries.map(x=>x.id),paidAt:'',paidBy:''};
+ const adjustments=(all.adjustments||[]).filter(x=>x.staffId===staff.id&&x.month===month&&x.employmentType==='fulltime');
+ const adjustment=adjustments.reduce((n,x)=>n+x.amount,0);
+ if(base+commission+adjustment<0)fail(409,'Tổng lương âm. Hãy kiểm tra điều chỉnh.');
+ return {id:'payroll_'+staff.id+'_'+month,staffId:staff.id,month,baseSalary:base,commission,adjustment,adjustmentIds:adjustments.map(x=>x.id),total:base+commission+adjustment,earningIds:entries.map(x=>x.id),paidAt:'',paidBy:''};
 }
 export function totals(all){
  return Object.fromEntries(all.staff.map(s=>{
   const es=all.earnings.filter(x=>x.staffId===s.id),ps=all.payroll.filter(x=>x.staffId===s.id);
   const commission=es.reduce((n,x)=>n+x.commission,0);
   const base=ps.reduce((n,x)=>n+x.baseSalary,0);
-  return [s.id,{commission,base,total:commission+base,unpaid:es.filter(x=>x.employmentType==='casual'&&!x.paidAt).reduce((n,x)=>n+x.commission,0)}];
+  const adjustment=(all.adjustments||[]).filter(x=>x.staffId===s.id).reduce((n,x)=>n+x.amount,0);
+  return [s.id,{commission,base,adjustment,total:commission+base+adjustment,unpaid:es.filter(x=>x.employmentType==='casual'&&!x.paidAt).reduce((n,x)=>n+x.commission,0)}];
  }));
 }
 export function clientIp(headers,hops){
@@ -165,9 +171,9 @@ export function workforcePlan(path,body,all,ctx){
  }
  if(path==='payment'){
   const kind=body.kind;
-  if(!['earnings','payroll'].includes(kind))fail(400,'Loại thanh toán không hợp lệ.');
+  if(!['earnings','payroll','adjustments'].includes(kind))fail(400,'Loại thanh toán không hợp lệ.');
   const row=all[kind].find(x=>x.id===body.id);
-  if(!row||row.paidAt||(kind==='earnings'&&row.employmentType!=='casual'))fail(409,'Khoản này không thể xác nhận chi.');
+  if(!row||row.paidAt||(['earnings','adjustments'].includes(kind)&&row.employmentType!=='casual'))fail(409,'Khoản này không thể xác nhận chi.');
   return {writes:[[kind,{...row,paidAt:today,paidBy:uid}]],result:{ok:true}};
  }
  if(path==='reconcile'){

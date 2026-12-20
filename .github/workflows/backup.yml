@@ -1,0 +1,25 @@
+name: Sao lưu SpaFlow
+on:
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: spaflow-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667 }}
+          project_id: tn-spa-bmt-667
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: npm ci --prefix functions
+      - run: bash scripts/backup-cloud.sh

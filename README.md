@@ -208,3 +208,27 @@ Thay đổi lương cố định được lưu theo tháng. Với hồ sơ cũ c
 chủ tiệm cần xác nhận mức lương lịch sử khi chốt. Các thao tác tài chính mới
 có nhật ký riêng. Điều chỉnh khoản đã chi cần đối soát thủ công trước khi mở
 chức năng bút toán điều chỉnh.
+
+## Vận hành và đối soát SpaFlow
+
+### Dữ liệu và quyền truy cập
+
+- Mỗi tiệm có dữ liệu riêng theo mã tiệm. Chủ tiệm mở từng mục quản trị bằng PIN 6 số. Tài khoản nhân viên được cấp riêng quyền nhập đơn, đổi trạng thái, hoàn thành và bổ sung liên hệ.
+- Đơn Family Box được đồng bộ theo thay đổi lịch và phiếu thu qua hai con trỏ độc lập. Sau khi liên kết một tiệm cũ, mở **Cài đặt → Liên kết Family Box → Đồng bộ lịch sử** để bổ sung dữ liệu cũ vào báo cáo.
+- Báo cáo tháng phân biệt giá trị đơn, số tiền thực thu, hoàn tiền và phần tiệm được hưởng. Đơn cũ đã hoàn thành chưa có phiếu thu sẽ không được tự ghi nhận là tiền đã thu. Chủ tiệm nhập phiếu thu và hoàn tiền tại **Doanh thu**. Giao dịch có mã chứng từ và mã yêu cầu chống ghi trùng.
+- Điều chỉnh lương có lý do và nhật ký, chỉ ghi vào tháng chưa chốt. Phiếu đã chi được bảo vệ khỏi sửa hoặc xóa dây chuyền. Tỷ lệ chia và lương cố định giữ theo cấu hình hiện hành.
+- Chủ tiệm cấu hình phòng và ca của KTV. Khi chưa cấu hình, tiệm có một phòng mặc định. Lịch mới kiểm tra ca, phòng và trùng KTV trong giao dịch Firestore.
+- Chấm công tự động cần thiết bị đã duyệt và mạng đã cấu hình. Khi triển khai, kiểm tra IP từ hai điểm vào trực tiếp của Cloud Functions bằng yêu cầu có tiêu đề giả. Nếu không xác minh được, hệ thống khóa chấm công tự động. Chủ tiệm có thể ghi công thủ công kèm lý do. IPv6 /64 là tùy chọn có phạm vi rộng hơn Wi-Fi, không chứng minh thiết bị ở trong tiệm. VPN, chuyển tiếp mạng hoặc việc chia sẻ phiên vẫn là rủi ro cần theo dõi.
+
+### Sao lưu và khôi phục
+
+Workflow `Sao lưu SpaFlow` chạy hằng ngày lúc 02:17 giờ Việt Nam và có thể chạy thủ công. Trước khi triển khai, workflow tạo bản sao lưu mã hóa AES-256-GCM, tải lại và xác minh tính toàn vẹn. Bucket riêng `tn-spa-bmt-667-spaflow-backups` phải bật uniform access và chặn truy cập công khai. Khóa nằm trong Secret Manager ở secret `SPAFLOW_BACKUP_KEY`. Tài khoản triển khai cần quyền Firestore, tạo và đọc bucket/đối tượng, đọc/tạo secret, triển khai Firebase. Sao lưu chỉ bao gồm các collection do SpaFlow quản lý, chưa bao gồm Firebase Authentication hay dữ liệu gốc Family Box. Bản sao lưu ứng dụng giới hạn 100.000 tài liệu hoặc 64 MiB dữ liệu rõ. Khi vượt giới hạn cần chuyển sang managed export và lập phương án phục hồi tương ứng.
+
+Thử khôi phục chạy trên Firestore Emulator với mã dự án `demo-*`. Lệnh `node scripts/backup.mjs restore PROJECT FILE` yêu cầu biến `FIRESTORE_EMULATOR_HOST` trỏ về máy cục bộ và khóa `SPAFLOW_BACKUP_KEY`. Khôi phục chỉ tạo tài liệu mới, không ghi đè. Luôn giữ khóa ở nơi được kiểm soát truy cập và thử khôi phục định kỳ. Chưa có chính sách xóa bản sao lưu tự động.
+
+### Kiểm thử và theo dõi
+
+- `npm ci && npm ci --prefix functions && npm test` chạy kiểm thử đơn vị.
+- Chạy `SPAFLOW_LOAD_TEST=1 SPAFLOW_UI_TEST=1 CHROME_BIN=/path/to/chrome npx firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'` để kiểm thử tích hợp, tải và giao diện. Cần Java 21 và Chrome tương thích.
+- `node scripts/estimate-usage.mjs` ước tính số lượt đọc/ghi theo mô hình tải. Đơn giá có thể cấu hình trong script. Đối chiếu hóa đơn thực tế theo vùng và gói Firebase trước khi định giá.
+- Workflow triển khai tạo chính sách cảnh báo Cloud Monitoring nếu tài khoản có quyền. Đặt biến GitHub Actions `SPAFLOW_NOTIFICATION_CHANNELS` bằng danh sách tên tài nguyên kênh thông báo, phân cách bởi dấu phẩy, trước lần tạo chính sách. Nếu chính sách đã tồn tại, quản lý kênh trực tiếp trong Cloud Monitoring. Nếu chưa có kênh, sự cố chỉ xuất hiện trong Monitoring. Cần quyền Monitoring Alert Policy Editor để tạo chính sách.

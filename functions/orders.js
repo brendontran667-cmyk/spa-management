@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { reserve } from './scheduling.js';
 const fail=(httpCode,message)=>{throw Object.assign(new Error(message),{httpCode})};
 const text=(v,label,max=120,required=true)=>{
   const s=typeof v==='string'?v.trim():'';
@@ -6,7 +7,7 @@ const text=(v,label,max=120,required=true)=>{
   return s;
 };
 const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
-export function prepareOrder(body,all,today,{publicOrder=false,now=new Date()}={}){
+export function prepareOrder(body,all,today,{publicOrder=false,now=new Date(),rooms=[]}={}){
   if(!body||typeof body!=='object')fail(400,'Dữ liệu không hợp lệ.');
   const source=publicOrder?'website':body.source;
   if(!['direct','website'].includes(source))fail(400,'Nguồn đơn không hợp lệ.');
@@ -19,9 +20,15 @@ export function prepareOrder(body,all,today,{publicOrder=false,now=new Date()}={
   const service=all.services.find(s=>s.id===body.serviceId);
   if(!service)fail(400,'Dịch vụ không tồn tại.');
   if(minutes(time)+service.duration>1440)fail(400,'Lịch hẹn vượt quá ngày.');
-  const available=s=>s.status==='Đang làm việc'&&!all.bookings.some(b=>b.staffId===s.id&&b.date===date&&b.status!=='Đã hủy'&&minutes(time)<minutes(b.time)+(all.services.find(x=>x.id===b.serviceId)?.duration||60)&&minutes(b.time)<minutes(time)+service.duration);
-  const staff=body.staffId&&!publicOrder?all.staff.find(s=>s.id===body.staffId&&available(s)):all.staff.find(available);
-  if(!staff)fail(409,'Không còn nhân viên phù hợp trong khung giờ này.');
+  const candidates=body.staffId&&!publicOrder?all.staff.filter(s=>s.id===body.staffId):all.staff;
+  let staff,allocation;
+  for(const candidate of candidates){
+    try{
+      const r=reserve({booking:{date,time,duration:service.duration,roomId:body.roomId||''},service,staff:candidate,bookings:all.bookings,services:all.services,rooms});
+      staff=candidate;allocation=r;break;
+    }catch(e){if(e.httpCode!==409)throw e}
+  }
+  if(!staff)fail(409,'Không còn KTV hoặc phòng trong ca giờ này.');
   const phone=text(body.phone,'số điện thoại',30,false);
   let customer=!publicOrder&&body.customerId?all.customers.find(c=>c.id===body.customerId):null;
   if(!publicOrder&&body.customerId&&!customer)fail(400,'Khách hàng không tồn tại.');
@@ -32,7 +39,7 @@ export function prepareOrder(body,all,today,{publicOrder=false,now=new Date()}={
     if(phone) customer=all.customers.find(c=>c.phone===phone&&c.name.toLocaleLowerCase('vi')===name.toLocaleLowerCase('vi'));
     if(!customer){newCustomer={id:randomUUID(),name,phone,birthDate:'',notes:''};customer=newCustomer;}
   }
-  const booking={id:randomUUID(),customerId:customer.id,serviceId:service.id,staffId:staff.id,date,time,status:source==='website'?'Chờ xác nhận':'Đã xác nhận',price:service.price,notes:text(body.notes,'ghi chú',1000,false),source};
+  const booking={id:randomUUID(),customerId:customer.id,serviceId:service.id,staffId:staff.id,date,time,status:source==='website'?'Chờ xác nhận':'Đã xác nhận',price:service.price,...allocation,notes:text(body.notes,'ghi chú',1000,false),source};
   return {newCustomer,booking};
 }
 export function nextOrderStatus(current,next){

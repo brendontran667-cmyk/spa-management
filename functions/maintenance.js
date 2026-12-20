@@ -1,3 +1,4 @@
+import { reserve } from './scheduling.js';
 import { createHash } from 'node:crypto';
 import { trustedClientIp, earningFor } from './workforce.js';
 const fail=(httpCode,message)=>{throw Object.assign(new Error(message),{httpCode})};
@@ -23,18 +24,17 @@ export function deletionPlan(all,kind,id){
  const fingerprint=createHash('sha256').update(JSON.stringify(items.map(({kind,id})=>[kind,all[kind].find(x=>x.id===id)||{id}]))).digest('hex');
  return {items,fingerprint,counts:Object.fromEntries(kinds.map(k=>[k,sets[k].size]))};
 }
-export function statusCorrection(all,booking,status,today,authorized=false){
+export function statusCorrection(all,booking,status,today,authorized=false,rooms=[]){
  const allowed=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã hủy'];
  if(!allowed.includes(status)||status===booking.status)fail(400,'Trạng thái không hợp lệ.');
  const sensitive=booking.status==='Hoàn thành'||all.earnings.some(e=>e.bookingId===booking.id);
  if(sensitive&&!authorized)fail(423,'Cần PIN chủ tiệm để sửa đơn đã hoàn thành.');
  const transitions={'Chờ xác nhận':['Đã xác nhận','Đã hủy'],'Đã xác nhận':['Chờ xác nhận','Hoàn thành','Đã hủy'],'Đã hủy':['Chờ xác nhận','Đã xác nhận'],'Hoàn thành':['Đã xác nhận','Đã hủy']};
  if(!(transitions[booking.status]||[]).includes(status))fail(400,'Không thể chuyển trạng thái này.');
- if(status!=='Đã hủy'){
+ if(status!=='Đã hủy'&&booking.status==='Đã hủy'){
   const staff=all.staff.find(s=>s.id===booking.staffId),service=all.services.find(s=>s.id===booking.serviceId);
-  if(!staff||!service||staff.status!=='Đang làm việc')fail(409,'Nhân viên hoặc dịch vụ không còn khả dụng.');
-  const min=t=>Number(t?.slice(0,2))*60+Number(t?.slice(3));
-  if(all.bookings.some(b=>b.id!==booking.id&&b.staffId===booking.staffId&&b.date===booking.date&&b.status!=='Đã hủy'&&min(booking.time)<min(b.time)+(all.services.find(s=>s.id===b.serviceId)?.duration||60)&&min(b.time)<min(booking.time)+service.duration))fail(409,'Nhân viên đã có lịch trong khoảng giờ này.');
+  if(!staff||!service)fail(409,'Nhân viên hoặc dịch vụ không còn khả dụng.');
+  reserve({booking,staff,service,bookings:all.bookings,services:all.services,rooms,excludeId:booking.id});
  }
  const earnings=all.earnings.filter(e=>e.bookingId===booking.id);
  const removedEarnings=status==='Hoàn thành'?[]:earnings;
@@ -51,13 +51,13 @@ export function statusCorrection(all,booking,status,today,authorized=false){
  if(status!=='Hoàn thành')delete next.completedDate;
  return {next,earning,remove:[...removedEarnings.map(e=>({kind:'earnings',id:e.id})),...removedPayroll.map(p=>({kind:'payroll',id:p.id}))]};
 }
-export function directIp(headers,configured){
- if(!String(configured||'').split(',').some(Boolean))return '';
+// Only enabled after the deployment probe verifies the direct Cloud Run ingress.
+// The direct endpoint appends the observed client address as the final hop.
+export function directIp(headers,verified){
+ if(verified!==true&&verified!=='true')return '';
  const chain=String(headers||'').split(',').map(x=>x.trim());
- const last=chain.at(-1);
- // The direct endpoint's last hop is verified during deployment.
- if(!last||!trustedClientIp(last,configured)||String(configured).split(',').map(x=>x.trim()).includes(last))return '';
- return last;
+ if(!chain.length||chain.some(x=>!trustedClientIp(x,'127.0.0.1')))return '';
+ return chain.at(-1)||'';
 }
 export function manualAttendance(all,body,today,uid){
  const staff=all.staff.find(s=>s.id===body?.staffId);
