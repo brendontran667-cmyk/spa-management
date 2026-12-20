@@ -86,3 +86,9 @@
  .time-calendar.week-view{overflow-x:auto}
  .week-view .time-head,.week-view .time-body{min-width:760px}
 }
+
+.shop-logo{width:100%;height:100%;object-fit:contain;border-radius:inherit}
+.logo-preview{display:grid;place-items:center;min-height:80px;border:1px dashed var(--line);border-radius:12px;color:var(--muted);font-size:13px}
+.logo-preview img,.booking-logo{width:64px;height:64px;object-fit:contain;border-radius:12px}
+.shop-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.booking-logo[hidden]{display:none}

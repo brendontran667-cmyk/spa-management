@@ -36,9 +36,9 @@ function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
   res.end(JSON.stringify(data));
 }
-async function body(req) {
+async function body(req,limit=32768) {
   let s='';
-  for await (const chunk of req) { s+=chunk; if(s.length>32768) fail(413,'Dữ liệu quá lớn.'); }
+  for await (const chunk of req) { s+=chunk; if(s.length>limit) fail(413,'Dữ liệu quá lớn.'); }
   try { return JSON.parse(s||'{}'); } catch { fail(400,'Dữ liệu không hợp lệ.'); }
 }
 function str(x,label,max=120,required=true) {

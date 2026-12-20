@@ -6,11 +6,13 @@ import { hashToken, sections, pinHash, checkPin, newUnlock, unlockLifetime, vali
 import { prepareOrder, nextOrderStatus } from './functions/orders.js';
 import { businessKinds, salaryHistory, guardStaff, bookingEarning, totals, audit, workforcePlan, selfProjection, vnTime, networkHash, makeNetwork, addNetwork, networkStatus } from './functions/workforce.js';
 import { validBirthDate } from './functions/birth-date.js';
+import { validateBranding } from './functions/branding.js';
 
 export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,list,validate,localDate,verifyPassword,rate,production}){
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   const allFor=tenant=>Object.fromEntries(['customers','services','staff','bookings',...businessKinds,...deviceKinds].map(k=>[k,list(tenant,k)]));
   const enabled=tenant=>!!db.prepare('SELECT online_enabled FROM tenant_options WHERE tenant_id=?').get(tenant)?.online_enabled;
+  const branding=tenant=>db.prepare('SELECT logo,version FROM tenant_branding WHERE tenant_id=?').get(tenant);
   const insert=(tenant,kind,record)=>{
     const {id,...data}=record;
     db.prepare('INSERT INTO records VALUES(?,?,?,?,?)').run(id,tenant,kind,JSON.stringify(data),new Date().toISOString());
@@ -18,11 +20,18 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
   const update=(tenant,kind,id,data)=>db.prepare('UPDATE records SET data=? WHERE tenant_id=? AND kind=? AND id=?').run(JSON.stringify(data),tenant,kind,id);
   const auditWrite=(action,details)=>insert(tenant,'financialAudit',{id:randomUUID(),...financialEvent(action,user.id,details)});
   const transact=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}};
+  const publicLogo=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)\/logo$/);
+  if(publicLogo&&req.method==='GET'){
+    const tenant=publicLogo[1];
+    if(!uuid.test(tenant)||!enabled(tenant))fail(404,'Tiệm chưa mở đặt lịch online.');
+    const brand=branding(tenant);
+    json(res,200,{logo:brand?.logo||null,version:brand?.version||null});return true;
+  }
   const shop=path.match(/^\/api\/public\/shops\/([a-f0-9-]+)$/);
   if(shop&&req.method==='GET'){
     const tenant=shop[1],t=uuid.test(tenant)&&db.prepare('SELECT name FROM tenants WHERE id=?').get(tenant);
     if(!t||!enabled(tenant))fail(404,'Tiệm chưa mở đặt lịch online.');
-    json(res,200,{name:t.name,today:localDate(),services:list(tenant,'services').map(({id,name,duration,price})=>({id,name,duration,price}))});return true;
+    json(res,200,{name:t.name,brandVersion:branding(tenant)?.version||null,today:localDate(),services:list(tenant,'services').map(({id,name,duration,price})=>({id,name,duration,price}))});return true;
   }
   if(path==='/api/public/book'&&req.method==='POST'){
     rate(req);const b=await body(req),tenant=b.tenant;
@@ -43,6 +52,23 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     if(!validUnlock(u,user.id,tenant,section,security()?.version))fail(423,'Phiên mở khóa đã hết hạn.');
   };
   const revision=()=>db.prepare('SELECT revision FROM tenant_revisions WHERE tenant_id=?').get(tenant)?.revision||0;
+  if(path==='/api/brand/logo'&&req.method==='GET'){
+    const brand=branding(tenant);
+    json(res,200,{logo:brand?.logo||null,version:brand?.version||null});return true;
+  }
+  if(path==='/api/owner/branding'&&req.method==='POST'){
+    unlock('settings');
+    const change=validateBranding(await body(req,400000));
+    transact(()=>{
+      db.prepare('UPDATE tenants SET name=? WHERE id=?').run(change.name,tenant);
+      if(Object.hasOwn(change,'logo')){
+        if(change.logo)db.prepare('INSERT INTO tenant_branding VALUES(?,?,?) ON CONFLICT(tenant_id) DO UPDATE SET logo=excluded.logo,version=excluded.version').run(tenant,change.logo,randomUUID());
+        else db.prepare('DELETE FROM tenant_branding WHERE tenant_id=?').run(tenant);
+      }
+      db.prepare('INSERT INTO tenant_revisions VALUES(?,1) ON CONFLICT(tenant_id) DO UPDATE SET revision=revision+1').run(tenant);
+    });
+    json(res,200,{ok:true});return true;
+  }
   if(path==='/api/sync'&&req.method==='GET'){
     const since=Number(url.searchParams.get('since'));
     if(url.searchParams.get('wait')==='1'&&Number.isSafeInteger(since)&&since>=0){
@@ -52,7 +78,7 @@ export async function spaRoutes({req,res,path,url,db,user,body,json,fail,str,lis
     if(!res.destroyed)json(res,200,{revision:revision()});return true;
   }
   if(path==='/api/state'&&req.method==='GET'){
-    json(res,200,{user,syncRevision:revision(),today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),deviceAlerts:user.role==='admin'?deviceAlerts(allFor(tenant)):null,workforce:{...selfProjection(allFor(tenant),user.email,localDate()),...deviceSelf(allFor(tenant),{uid:user.id,email:user.email})}});return true;
+    json(res,200,{user,brandVersion:branding(tenant)?.version||null,syncRevision:revision(),today:localDate(),pinConfigured:!!security(),onlineEnabled:enabled(tenant),...activityProjection(allFor(tenant),localDate()),deviceAlerts:user.role==='admin'?deviceAlerts(allFor(tenant)):null,workforce:{...selfProjection(allFor(tenant),user.email,localDate()),...deviceSelf(allFor(tenant),{uid:user.id,email:user.email})}});return true;
   }
   if(path==='/api/pin/set'&&req.method==='POST'){
     requireOwner();const b=await body(req);

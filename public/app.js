@@ -34,6 +34,7 @@ const singular={bookings:'lịch hẹn',customers:'khách hàng',services:'dịc
 const statusList=['Chờ xác nhận','Đã xác nhận','Hoàn thành','Đã hủy'];
 let state=null,config=null,page='overview',filter='',dateFilter='',modal=null,menuOpen=false,unlockToken='',unlockedSection='',pendingNavigation=null;
 let toastTimer,calendarView='',calendarDate='',pageCursor=null,pageRows=[],reportMonth='';
+let brandCache={tenant:null,version:null,logo:null};
 function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3200)}
 let cloudConfig=null;
 function cloudSession(){try{return JSON.parse(sessionStorage.getItem('spaflow-firebase-session')||'null')}catch{return null}}
@@ -85,6 +86,14 @@ function mergeCustomers(base,more){
 }
 async function refresh(){
  const base=await api('state');
+ const tenant=base.user.tenant_id,version=base.brandVersion||null;
+ if(brandCache.tenant!==tenant||brandCache.version!==version){
+  brandCache={tenant,version:null,logo:null};
+  if(version){
+   try{const brand=await api('brand/logo');if(brand.version===version)brandCache={tenant,version,logo:brand.logo};}
+   catch{/* Retry when the page next refreshes. */}
+  }
+ }
  if(unlockToken&&unlockedSection){
   try{
    Object.assign(base,await api('owner/state?section='+encodeURIComponent(unlockedSection)));
@@ -133,13 +142,17 @@ async function navTo(p){
  await refresh();window.scrollTo(0,0);
 }
 function logo(){return `<span class="brand-mark">${icon('leaf',27)}</span><span class="brand-text">SpaFlow<small>SPA MANAGEMENT</small></span>`}
+function shopLogo(){
+ return brandCache.tenant===state?.user.tenant_id&&brandCache.version===state?.brandVersion&&brandCache.logo
+  ?`<img class="shop-logo" src="${esc(brandCache.logo)}" alt="">`:icon('store',21);
+}
 function shell(content){
  const title=names[page]||'Cài đặt';
  return `<div class="layout ${menuOpen?'menu-open':''}">
  <div class="scrim" data-action="menu"></div>
  <aside class="sidebar">
  <button class="brand" data-nav="overview" aria-label="SpaFlow - Tổng quan">${logo()}</button>
- <button class="workspace" data-nav="settings"><span class="store-icon">${icon('store',21)}</span><span class="workspace-name"><strong>${esc(state.user.tenant_name)}</strong><small>Không gian tiệm</small></span>${icon('down',16)}</button>
+ <button class="workspace" data-nav="settings"><span class="store-icon">${shopLogo()}</span><span class="workspace-name"><strong>${esc(state.user.tenant_name)}</strong><small>Không gian tiệm</small></span>${icon('down',16)}</button>
  <div class="nav-label">QUẢN LÝ TIỆM</div>
  <nav>${nav.filter(([key])=>state.user.role==='admin'||key==='overview').map(([key,ico,label])=>`<button class="nav-item ${page===key?'active':''}" data-nav="${key}">${icon(ico)}<span>${label}</span>${key==='bookings'&&pendingCount()?'<b class="nav-count">'+pendingCount()+'</b>':''}</button>`).join('')}</nav>
  <div class="sidebar-bottom">
@@ -383,7 +396,10 @@ function bindPayroll(){
 }
 function printDocument(title,rows){
  const w=window.open('','_blank');if(!w){toast('Vui lòng cho phép mở cửa sổ in.');return}
- w.document.open();w.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${esc(title)}</title></head><body><h1>${esc(state.user.tenant_name)}</h1><h2>${esc(title)}</h2>${rows.map(([k,v])=>`<p><strong>${esc(k)} </strong> ${esc(v)}</p>`).join('')}</body></html>`);w.document.close();w.focus();w.print();
+ const image=brandCache.tenant===state.user.tenant_id&&brandCache.version===state.brandVersion&&brandCache.logo
+  ?`<img src="${esc(brandCache.logo)}" alt="Logo spa" width="80" height="80" style="object-fit:contain">`:'';
+ w.document.open();w.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${esc(title)}</title></head><body>${image}<h1>${esc(state.user.tenant_name)}</h1><h2>${esc(title)}</h2>${rows.map(([k,v])=>`<p><strong>${esc(k)} </strong> ${esc(v)}</p>`).join('')}</body></html>`);w.document.close();
+ Promise.all([...w.document.images].map(img=>img.decode().catch(()=>{}))).then(()=>{w.focus();w.print()});
 }
 function printInvoice(id){
  const b=state.bookings.find(x=>x.id===id);if(!b||b.status!=='Hoàn thành'||typeof b.price!=='number'){toast('Không tìm thấy hóa đơn.');return}
@@ -616,11 +632,68 @@ function contactDialog(id){
  dialog('Bổ sung thông tin',`<form id="contact-form" class="dialog-body"><p>Nhập thông tin khi khách đã đồng ý cung cấp.</p><div class="fields">${c.needsPhone?field('Số điện thoại','phone','','tel','maxlength="30"'):''}${c.needsBirthDate?field('Ngày sinh (không bắt buộc)','birthDate','','date',`min="0001-01-01" max="${state.today}"`):''}</div><p class="form-error" role="alert"></p><button class="primary" type="submit">Lưu thông tin</button></form>`);
  $('#contact-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await api('activity/customers/'+id+'/contact','POST',Object.fromEntries(new FormData(f)));closeModal();await refresh();toast('Đã bổ sung số điện thoại.')}catch(err){f.querySelector('.form-error').textContent=err.message}};
 }
+async function prepareLogo(file){
+ if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)
+  throw Error('Chọn ảnh PNG, JPEG hoặc WebP tối đa 8 MB.');
+ const url=URL.createObjectURL(file),img=new Image();
+ try{
+  await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('Không đọc được ảnh.'));img.src=url});
+  if(!img.naturalWidth||!img.naturalHeight)throw Error('Kích thước ảnh không hợp lệ.');
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+  if(!ctx)throw Error('Trình duyệt không xử lý được ảnh.');
+  for(const max of [512,384,256,128]){
+   const scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+   canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+   canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+   ctx.drawImage(img,0,0,canvas.width,canvas.height);
+   const data=canvas.toDataURL('image/webp',0.85);
+   if(/^data:image\/(png|webp);base64,/.test(data)&&data.split(',')[1].length<=4*Math.floor(256*1024/3))return data;
+  }
+  throw Error('Ảnh quá lớn sau khi thu nhỏ. Vui lòng chọn ảnh khác.');
+ }finally{URL.revokeObjectURL(url)}
+}
+function brandingDialog(){
+ const initial=brandCache.tenant===state.user.tenant_id?brandCache.logo:null;
+ let change,sequence=0,processing=false;
+ dialog('Tên và logo spa',`<form id="branding-form" class="dialog-body"><div class="fields">
+  ${field('Tên spa','name',state.user.tenant_name,'text','required maxlength="120"')}
+  <label class="field"><span>Chọn logo (không bắt buộc)</span><input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <small>PNG, JPEG hoặc WebP, tối đa 8 MB. Ảnh sẽ được thu nhỏ tự động.</small>
+  <div id="logo-preview" class="logo-preview"></div>
+  <button type="button" class="secondary" id="remove-logo">Xóa logo</button></div>
+  <p class="form-error" role="alert"></p><div class="dialog-actions"><span class="spacer"></span>
+  <button type="button" class="secondary" data-action="close">Hủy</button><button class="primary" type="submit">Lưu thay đổi</button></div></form>`);
+ const form=$('#branding-form'),preview=$('#logo-preview'),error=form.querySelector('.form-error'),submit=form.querySelector('[type=submit]');
+ function show(value){
+  preview.replaceChildren();
+  if(value){const img=document.createElement('img');img.src=value;img.alt='Xem trước logo';preview.append(img)}
+  else preview.textContent='Chưa có logo';
+ }
+ show(initial);
+ form.elements.logo.onchange=async()=>{
+  const file=form.elements.logo.files[0],current=++sequence;
+  if(!file){processing=false;submit.disabled=false;change=undefined;show(initial);return}
+  processing=true;submit.disabled=true;error.textContent='';
+  try{const data=await prepareLogo(file);if(current===sequence){change=data;show(data)}}
+  catch(err){if(current===sequence){form.elements.logo.value='';change=undefined;show(initial);error.textContent=err.message}}
+  finally{if(current===sequence){processing=false;submit.disabled=false}}
+ };
+ $('#remove-logo').onclick=()=>{sequence++;processing=false;submit.disabled=false;form.elements.logo.value='';change=null;error.textContent='';show(null)};
+ form.onsubmit=async e=>{
+  e.preventDefault();if(processing)return;
+  submit.disabled=true;error.textContent='';
+  const payload={name:form.elements.name.value};
+  if(change!==undefined)payload.logo=change;
+  try{await api('owner/branding','POST',payload);closeModal();await refresh();toast('Đã lưu tên và logo spa.')}
+  catch(err){if(form.isConnected){error.textContent=err.message;submit.disabled=false}else toast(err.message)}
+ };
+}
 function settingsPage(){
  const url=location.origin+'/booking.html?shop='+encodeURIComponent(state.user.tenant_id);
  return `<div class="page-heading"><div><div class="overline">CHỦ TIỆM</div><h1>Cài đặt</h1><p>Quản lý quyền truy cập và đặt lịch online.</p></div></div>
  <section class="panel settings-panel"><h2>Thông tin tiệm</h2><div class="setting-row"><span>Tên tiệm</span><strong>${esc(state.user.tenant_name)}</strong></div><div class="setting-row"><span>Tài khoản chủ tiệm</span><strong>${esc(state.user.email)}</strong></div>
- <div class="quick-links"><button class="secondary" data-action="reset-pin">Đổi PIN</button><button class="secondary" data-action="logout">${icon('logout',16)} Đăng xuất</button></div></section>
+ <div class="setting-row"><span>Logo spa</span><span class="store-icon">${shopLogo()}</span></div>
+ <div class="quick-links"><button class="primary" data-action="edit-branding">Đổi tên và logo</button><button class="secondary" data-action="reset-pin">Đổi PIN</button><button class="secondary" data-action="logout">${icon('logout',16)} Đăng xuất</button></div></section>
  <section class="panel settings-panel"><h2>Đặt lịch website</h2><div class="setting-row"><span>Trạng thái</span><strong>${state.onlineEnabled?'Đang mở':'Đang tắt'}</strong></div><button class="secondary" data-action="toggle-online">${state.onlineEnabled?'Tắt đặt online':'Bật đặt online'}</button>
  ${state.onlineEnabled?`<p><a href="${esc(url)}" target="_blank" rel="noopener">Mở trang đặt lịch của khách</a></p><button class="secondary" data-action="copy-link">Sao chép liên kết</button>`:''}</section>
  ${cloudConfig?`<section class="panel settings-panel"><h2>Liên kết Family Box</h2><p>Dùng email chủ tiệm đã được Family Box cấp quyền đối tác cho tiệm tương ứng.</p>
@@ -747,6 +820,7 @@ document.addEventListener('click',async e=>{
   do{const r=await api('owner/familybox/sync','POST',{cursor});count+=r.processed;cursor=r.next;}while(cursor);
   await refresh();toast('Đã đồng bộ '+count+' đơn Family Box.');break;
  }
+ case 'edit-branding':brandingDialog();break;
  case 'toggle-online':await api('owner/online','POST',{enabled:!state.onlineEnabled});await refresh();toast('Đã cập nhật đặt lịch online.');break;
  case 'copy-link':await navigator.clipboard.writeText(location.origin+'/booking.html?shop='+encodeURIComponent(state.user.tenant_id));toast('Đã sao chép liên kết.');break;
  case 'remove-member':{
