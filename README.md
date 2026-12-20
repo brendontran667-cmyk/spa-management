@@ -232,3 +232,7 @@ Thử khôi phục chạy trên Firestore Emulator với mã dự án `demo-*`. 
 - Chạy `SPAFLOW_LOAD_TEST=1 SPAFLOW_UI_TEST=1 CHROME_BIN=/path/to/chrome npx firebase-tools@14 emulators:exec --config firebase.emulator.json --project demo-spaflow-review --only auth,firestore 'bash scripts/test-emulators.sh'` để kiểm thử tích hợp, tải và giao diện. Cần Java 21 và Chrome tương thích.
 - `node scripts/estimate-usage.mjs` ước tính số lượt đọc/ghi theo mô hình tải. Đơn giá có thể cấu hình trong script. Đối chiếu hóa đơn thực tế theo vùng và gói Firebase trước khi định giá.
 - Workflow triển khai tạo chính sách cảnh báo Cloud Monitoring nếu tài khoản có quyền. Đặt biến GitHub Actions `SPAFLOW_NOTIFICATION_CHANNELS` bằng danh sách tên tài nguyên kênh thông báo, phân cách bởi dấu phẩy, trước lần tạo chính sách. Nếu chính sách đã tồn tại, quản lý kênh trực tiếp trong Cloud Monitoring. Nếu chưa có kênh, sự cố chỉ xuất hiện trong Monitoring. Cần quyền Monitoring Alert Policy Editor để tạo chính sách.
+
+### Phát hành cùng Family Box
+
+Kho SpaFlow chạy kiểm thử khi đẩy mã. Khi kho chưa có secret triển khai riêng, cập nhật tệp `.github/spaflow-release` trong kho Family Box bằng SHA đầy đủ của bản SpaFlow đã qua kiểm thử. Workflow Family Box dùng tài khoản dịch vụ Firebase của dự án chung để sao lưu và phát hành SpaFlow. Chỉ bật `SPAFLOW_DEPLOY_ENABLED=true` tại kho SpaFlow khi kho này đã có secret `FIREBASE_SERVICE_ACCOUNT_TN_SPA_BMT_667` hợp lệ. Tránh chạy đồng thời hai quy trình phát hành.
