@@ -1,4 +1,4 @@
-import { vnDay } from './finance.js';
+import { vnDay, fingerprint } from './finance.js';
 import { FieldValue, FieldPath } from 'firebase-admin/firestore';
 
 const fail=(httpCode,message)=>{throw Object.assign(new Error(message),{httpCode})};
@@ -48,7 +48,7 @@ export async function syncFamilyOrder(db,id,previousSpa=null){
     },{merge:true});
    };
    if(next){
-    if(JSON.stringify(old)!==JSON.stringify(next)){updateReport(old,-1);updateReport(next,1);tx.set(refs[i],next);changed.add(target.tenant)}
+    if(fingerprint(old||null)!==fingerprint(next)){updateReport(old,-1);updateReport(next,1);tx.set(refs[i],next);changed.add(target.tenant)}
    }else if(old&&!old.detached){
     updateReport(old,-1);
     // Preserve previously recognized receipts for reconciliation.
