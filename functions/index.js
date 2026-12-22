@@ -1,5 +1,6 @@
 import { collectBackup, seal, backupKey } from './backup.js';
 import { validateBranding } from './branding.js';
+import { isAllowedSpaFlowOrigin } from './cors.js';
 import { createBackupHandler } from './backup-endpoint.js';
 import { customerIndex, nameKey, birthdayKeys, uniqueDocs, bookingCustomers, migrateDirectory } from './directory.js';
 import { reserve, roomList } from './scheduling.js';
@@ -158,7 +159,7 @@ export const spaflowApi=onRequest({region:'asia-southeast1',maxInstances:10},asy
     const emulator=!!process.env.FIRESTORE_EMULATOR_HOST&&String(process.env.GCLOUD_PROJECT||'demo-spaflow-review').startsWith('demo-');
     if(!emulator&&req.get('host')!=='spaflowapi-es4m5ubgsq-as.a.run.app')return res.status(403).json({error:'Vui lòng sử dụng kết nối chấm công trực tiếp.'});
     const origin=req.get('origin');
-    if(origin&&origin!=='https://spaflow-tn-spa-bmt-667.web.app')return res.status(403).json({error:'Nguồn yêu cầu không hợp lệ.'});
+    if(origin&&!isAllowedSpaFlowOrigin(origin))return res.status(403).json({error:'Nguồn yêu cầu không hợp lệ.'});
     if(origin){res.set('Access-Control-Allow-Origin',origin);res.set('Vary','Origin');res.set('Access-Control-Allow-Headers','Authorization, Content-Type, X-SpaFlow-Unlock');res.set('Access-Control-Allow-Methods','GET, POST, OPTIONS');}
     if(req.method==='OPTIONS')return res.status(204).end();
   }
